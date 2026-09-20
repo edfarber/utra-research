@@ -18,12 +18,13 @@
 ## LOAD PACKAGES
 ################################################################################
 
-using Oceananigans
+using Oceananigans, OceanBioME
 using Oceananigans.Units
 using Subzero
 using CairoMakie, GeoInterfaceMakie
 using Printf
 using JLD2
+using CUDA
 
 ################################################################################
 ## SETUP DOMAIN AND TIME CONSTANTS
@@ -72,7 +73,7 @@ const ρₒ = 1030   # ocean density
 
 # Setup grid
 ocnGrid = RectilinearGrid(
-    CPU(),
+    GPU(),
     size = (Nx, Ny, Nz),
     x = (0,Lx),
     y = (0,Ly),
@@ -87,9 +88,14 @@ Qv = Field{Center, Center, Nothing}(ocnGrid)
 u_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Qu), ) 
 v_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Qv), )
 
+# NPZD
+#negativity_protection = ScaleNegativeTracers((:P, :Z, :N)) # to prevent numerical error, conserves mass
+npzd = NPZD(; grid = ocnGrid)
+
 # Create model
 ocnModel = NonhydrostaticModel(;
     grid = ocnGrid,
+    biogeochemistry = npzd,
     coriolis = FPlane(f=f),
     boundary_conditions = (; u=u_bcs, v=v_bcs ),
 )
@@ -98,16 +104,19 @@ ocnModel = NonhydrostaticModel(;
 ocnSimulation = Oceananigans.Simulation(ocnModel, Δt=Δtₒ, stop_time=simTime )  
 
 # Add initial conditions
+
 ϵᵘ(x,y,z) = 1e-3 * randn() # initial random guassian noise seed
 U = 0.1
 δ = 0.5kilometer
 uₒ(x,y,z) = U * tanh( (y-Ly/2)/δ) + ϵᵘ(x,y,z)
-set!(ocnModel; u=uₒ, v=ϵᵘ,  )
+nₒ(x,y,z) = 0.01 + abs(ϵᵘ(x,y,z)) # so we don't have negative phyto / nutrient values 
+
+set!(ocnModel; u=uₒ, v=ϵᵘ, N = nₒ, P = nₒ, Z = nₒ, T =-1.8)
 
 
 # Setup output diagnostics
 u,v,w = ocnModel.velocities
-surfaceOutputs = (; u, v ) 
+surfaceOutputs = (; u, v, ocnModel.tracers... ) 
 ocnSimulation.output_writers[:top] = JLD2Writer(  ocnModel, surfaceOutputs;
                                                         filename = "surface",
                                                         schedule = TimeInterval(outputΔt),
@@ -197,8 +206,12 @@ function updateSurfaceFluxes(sim)
     # Update values stored in the Qu and Qv fields
     # [ note, by convention, Oceananigans wants the opposite sign from Subzero ]
     # [ note, when running Oceananigans with GPUs, these need to be converted to CuArrays ]
-    Qu[0:Nx,0:Ny] .= -iceSimulation.model.ocean.τx./ρₒ  # m² s⁻²
-    Qv[0:Nx,0:Ny] .= -iceSimulation.model.ocean.τy./ρₒ  # m² s⁻²
+
+    temp_x = CUDA.CuArray(-iceSimulation.model.ocean.τx./ρₒ)
+    temp_y = CUDA.CuArray(-iceSimulation.model.ocean.τy./ρₒ)
+
+    Qu[0:Nx,0:Ny] .= temp_x # m² s⁻²
+    Qv[0:Nx,0:Ny] .= temp_y  # m² s⁻²
     return nothing
 end
 
@@ -253,23 +266,53 @@ uₛ = FieldTimeSeries(  "./surface.jld2" , "u" )
 # Load ice
 floePolys = jldopen("./floes.jld2", "r")["poly"]
 floeKeys = keys(floePolys)
+
+# load NPZD
+T = FieldTimeSeries("surface.jld2", "T")
+N = FieldTimeSeries("surface.jld2", "N")
+P = FieldTimeSeries("surface.jld2", "P")
+xc, yc, zc = nodes(T)
+
+# get the limits for labels
+N_lims = extrema(N)
+P_lims = extrema(P)
+
 # Create observables [for animation]
 n = Observable( length(uₛ.times) )
 uₛₙ = @lift uₛ[$n]
 floesₙ = @lift floePolys[ floeKeys[$n] ]
 tLabel = @lift @sprintf( "t = %.2f days",(uₛ.times[$n]/day))
+Nₙ = @lift interior(N[$n], :, 1, :)
+Pₙ = @lift interior(P[$n], :, 1, :)
 
 # Plot
-fh = Figure( size=(1000,1000), fontsize=18 )
+fh = Figure( size=(1000,1500), fontsize=18 )
+
+axis_kwargs = (xlabel = "x (m)", ylabel = "z (m)", width = 770, yticks = [-35, 0])
+
 ax = Axis( fh[1,1], limits=(0,Lx,0,Ly), xlabel="x [m]", ylabel="y [m]" )
+ax2 = Axis(fh[2, 1]; title = "Nutrients concentration (mmol N / m³)", axis_kwargs...)
+ax3 = Axis(fh[3, 1]; title = "Phytoplankton concentration (mmol N / m³)", axis_kwargs...)
+
 hm = heatmap!(ax, uₛₙ; colorrange=U.*(-1,1), colormap=Reverse(:RdBu) ) #(N²*Lz/2).+Δb.*(0.0,1.5)
+hm2 = heatmap!(ax2, xc, zc, Nₙ, colorrange = N_lims, colormap = Reverse(:bamako), interpolate = true)
+hm3 = heatmap!(ax3, xc, zc, Pₙ, colorrange = P_lims, colormap = Reverse(:bamako), interpolate = true)
+
 poly!(ax, floesₙ; color=(:white,0.5), strokecolor=:black, strokewidth=0.5 )
+
 Colorbar(fh[1,2], hm; label="u [m/s]" )
+Colorbar(fh[2, 2], hm2, ticks = [N_lims[1], (N_lims[1] + N_lims[2]) / 2, N_lims[2]])
+Colorbar(fh[3, 2], hm3, ticks = [P_lims[1], (P_lims[1] + P_lims[2]) / 2, P_lims[2]])
+
 Label(fh[0,1],tLabel,tellwidth=tellheight=false )
 rowsize!(fh.layout,1,Aspect(1,Ly/Lx) )
+rowsize!(fh.layout, 2, Relative(0.1))
+rowsize!(fh.layout, 3, Relative(0.1))
+rowgap!(fh.layout, 0)
+
 display(fh)
 # Create animation
 frames = 1:length(uₛ.times)
-CairoMakie.record(fh, "surface_u.mp4", frames, framerate=24) do i
+CairoMakie.record(fh, "surface_u_with_npzd_random_init.mp4", frames, framerate=24) do i
     n[] = i
 end
