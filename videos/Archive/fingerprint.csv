@@ -1,0 +1,12 @@
+run,growth_per_day,drawdown,depth_m,patchiness
+baseline,-0.086016,-0.068113,34.9282,0.008915
+bouyancy_stratification,-0.086994,-0.070196,34.8365,0.000344
+depth_concentrated_nutrients,-0.023772,0.003561,37.5687,0.078735
+depth_concentrated_nutrients_with_tanh_vel,-0.009484,0.005645,35.9551,0.077583
+halved_delta,-0.023707,0.003861,37.7429,0.001073
+halved_salinity,-0.023711,0.003860,37.7432,0.000716
+horizontal_variation,-0.801911,-20.609749,35.1686,0.789155
+nonlinear_eos/baseline,-0.743389,-0.527729,34.4692,0.654190
+run3,-0.020961,0.003965,37.2825,0.084930
+run4,-0.023711,0.003860,37.7432,0.000704
+stratification_same_threshold,-0.023474,0.003891,37.7405,0.000766

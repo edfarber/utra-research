@@ -1,0 +1,5 @@
+run,growth_per_day,drawdown,depth_m,patchiness
+nonlinear_eos/baseline,-0.157032,-0.006677,31.5876,0.002405
+nonlinear_eos/coupled_wind,-0.157021,-0.006677,31.5870,0.002394
+nonlinear_eos/still,-0.156112,-0.006636,31.5541,0.002893
+nonlinear_eos/uncoupled,-0.157021,-0.006677,31.5870,0.002394

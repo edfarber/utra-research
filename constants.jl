@@ -1,0 +1,69 @@
+using Oceananigans, OceanBioME
+using Oceananigans.Units
+using Subzero
+using CairoMakie, GeoInterfaceMakie
+using Printf
+using JLD2
+using CUDA
+using Random
+using Statistics
+using SeawaterPolynomials.TEOS10
+
+Random.seed!(42)
+const FT = Float64
+const architecture = GPU()
+const data_dir = "./data/"
+const output_dir = "./videos/"
+
+# Grid
+const Δx = const Δy = 50meter
+const Δz = 5meter
+const Nx = 100 
+const Ny = 100
+const Nz = 14
+const Lx = Nx*Δx 
+const Ly = Ny*Δy
+const Lz = Nz*Δz # 70 meters deep
+
+# Time
+const simTime = 7days
+const Δtᵢ = 5seconds                # timestep for ice
+const Δtₒ = 30seconds               # timestep for ice
+const nΔtₒ = Int(simTime/Δtₒ)       # number of ocean timesteps in the simulation
+const nΔtᵢ = Int(simTime/Δtᵢ)       # number of ice timesteps in the simulation
+const ΔtCpl = 5minutes              # coupling frequency
+const nΔtCpl = Int(simTime/ΔtCpl)   # number of coupling timesteps 
+const subcyclenᵢ = Int(ΔtCpl/Δtᵢ)   # number of ice timesteps per coupling step
+const subcyclenₒ = Int(ΔtCpl/Δtₒ)   # number of ocean timesteps per coupling step
+const outputΔt = 10minutes          # output frequency timestep
+const outputnᵢ =  Int(outputΔt/Δtᵢ) # output frequency number for ice
+
+################################################################################
+## DEFINE PHYSICAL PROPERTIES AND CONSTANTS
+################################################################################
+
+const f = 0       # Coriolis parameter (=0, no Coriolis)  
+const E = 1e3     # Young's modulus  
+const hmean = 0.5 # mean sea ice thickness
+const Δh = 0.1    # sea ice thickness variability
+const Cio = 3e-3  # ice-ocean drag coefficient
+const ρₒ = 1030   # ocean density
+
+## Initial conditions
+const U = 0.025
+const δ = 0.5kilometer
+const smoothing = 5
+const N_intercept = 16.78804544
+const N_smooth = 15.54498879
+const N_scale = 306.01457723
+const S_intercept = -7707.06562688
+const S_smooth = 7738.34867635
+const S_scale = 296101.05942289
+const T_intercept = 2.06617731e-04
+const T_smooth = 5.16924495e+01
+const T_scale = 1.55432913
+const P_max = 0.5
+const z_P = -30   
+const w_P = 10
+
+const coupled = true
