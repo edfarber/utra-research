@@ -40,8 +40,32 @@ Qv = Field{Center, Center, Nothing}(ocnGrid)
 u_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Qu), ) 
 v_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Qv), )
 
+# Ice-shaded surface light
+# [ surface PAR is the open-water daily cycle times a per-column transmission that
+#   `updateIceShading` sets from Subzero's sea-ice fraction every coupling step ]
+using Oceananigans.Architectures: Adapt
+
+struct IceShadedPAR{A, F} <: Function # <: Function so Oceananigans treats it as a continuous BC
+    transmission :: A  # (Nx, Ny) fraction of surface PAR reaching the ocean
+    Δx :: F
+    Δy :: F
+end
+
+Adapt.adapt_structure(to, s::IceShadedPAR) = IceShadedPAR(Adapt.adapt(to, s.transmission), s.Δx, s.Δy)
+
+@inline function (s::IceShadedPAR)(x, y, t)
+    i = clamp(unsafe_trunc(Int, x / s.Δx) + 1, 1, size(s.transmission, 1))
+    j = clamp(unsafe_trunc(Int, y / s.Δy) + 1, 1, size(s.transmission, 2))
+    @inbounds transmission = s.transmission[i, j]
+    return transmission * PAR₀ * max(0, cos(t * π / 12hours))
+end
+
+ice_light = architecture == GPU() ? CUDA.ones(FT, Nx, Ny) : ones(FT, Nx, Ny)
+surface_PAR = IceShadedPAR(ice_light, FT(Δx), FT(Δy))
+
 # NPZD
-npzd = NPZD(; grid = ocnGrid, scale_negatives=true)
+npzd = NPZD(; grid = ocnGrid, scale_negatives=true,
+              surface_photosynthetically_active_radiation = surface_PAR)
 
 sig(z::FT, depth::Int) = 1 - (exp((z - depth) / smoothing) / (1 + exp((z - depth) / smoothing)))
 
@@ -60,18 +84,35 @@ ocnModel = NonhydrostaticModel(;
 ocnSimulation = Oceananigans.Simulation(ocnModel, Δt=Δtₒ, stop_time=simTime ) 
 
 # Add initial conditions
+
+blob_rng = Xoshiro(1)
+const blob_x = Tuple(rand(blob_rng, n_blobs) .* Lx)
+const blob_y = Tuple(Ly/5 .+ rand(blob_rng, n_blobs) .* (3Ly/5)) 
+dx_periodic(x, x₀) = (d = abs(x - x₀); min(d, Lx - d))
+
+function blobs(x, y)
+    s = zero(x)
+    for i in 1:n_blobs
+        r² = dx_periodic(x, blob_x[i])^2 + (y - blob_y[i])^2
+        s += exp(-r² / r_blob^2)
+    end
+    return min(s, one(s))   # cap overlapping blobs at 1
+end
+
 ϵᵘ(x::FT,y::FT,z::FT) = 1e-3 * randn() # initial random guassian noise seed
 uₒ(x::FT,y::FT,z::FT) = U * tanh( (y-Ly/2)/δ) + ϵᵘ(x,y,z) # U * tanh( (y-Ly/2)/δ) + ϵᵘ(x,y,z)
 Nᵢ(x::FT,y::FT,z::FT) = N_intercept - N_smooth * exp(z / N_scale)
 Sᵢ(x::FT,y::FT,z::FT) = S_intercept + S_smooth * exp(-z / S_scale)
 Tᵢ(x::FT,y::FT,z::FT) = T_intercept * (-z - T_smooth)^2 - T_scale
-Pᵢ(x::FT, y::FT, z::FT) = 0.01 + P_max * exp(-((z - z_P) / w_P)^2)
+Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * blobs(x, y) * exp(-((z - z_P) / w_P)^2)
+#Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * exp(-((z - z_P) / w_P)^2)
 
-set!(ocnModel; u=uₒ, v=ϵᵘ, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
+set!(ocnModel; u=0, v=ϵᵘ, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
 
 # Setup output diagnostics
 u,v,w = ocnModel.velocities
-surfaceOutputs = (; u, v, ocnModel.tracers... ) 
+PAR = ocnModel.biogeochemistry.light_attenuation.field
+surfaceOutputs = (; u, v, PAR, ocnModel.tracers... )
 ocnSimulation.output_writers[:top] = JLD2Writer(  ocnModel, surfaceOutputs;
                                                         filename = string(data_dir, "surface"),
                                                         schedule = TimeInterval(outputΔt),
@@ -100,7 +141,7 @@ domain = Domain(; north = nboundary, south = sboundary, east = eboundary, west =
 
 # Setup forcing
 # [ initialize with `zero` values that will be populated during coupling ]
-atmos = Atmos(; grid=iceGrid, u = 10, v = 0, temp = -1.8 )
+atmos = Atmos(; grid=iceGrid, u = 0, v = 0, temp = -1.8 )
 ocean = Ocean(; grid=iceGrid, u = 0, v = 0, temp = -1.8 )
 
 # Model options and parameters
@@ -179,6 +220,16 @@ function updateSurfaceFluxes(sim)
     return nothing
 end
 
+function updateIceShading()
+    shading || return nothing
+    # [ si_frac is (Nx+1, Ny+1) on ice grid points; averaging each cell's four corners
+    #   puts it at ocean cell centers ]
+    sᵢ = iceSimulation.model.ocean.si_frac
+    sᶜᶜ = @views (sᵢ[1:end-1, 1:end-1] .+ sᵢ[2:end, 1:end-1] .+ sᵢ[1:end-1, 2:end] .+ sᵢ[2:end, 2:end]) ./ 4
+    copyto!(ice_light, 1 .- (1 - ice_transmission) .* clamp.(sᶜᶜ, 0, 1))
+    return nothing
+end
+
 tstepnᵢ = 0 # current timestep number for sea ice
 function runIceModel(sim)
     # Update ocean velocities
@@ -192,8 +243,9 @@ function runIceModel(sim)
         global tstepnᵢ
         Subzero.timestep_sim!( iceSimulation, tstepnᵢ )
         tstepnᵢ += 1
-    end    
-    return nothing    
+    end
+    updateIceShading()
+    return nothing
 end
 
 function checkNaN(sim)

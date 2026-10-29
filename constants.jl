@@ -63,7 +63,15 @@ const T_intercept = 2.06617731e-04
 const T_smooth = 5.16924495e+01
 const T_scale = 1.55432913
 const P_max = 0.5
+const P_bg = 0.01    # uniform background phytoplankton under the bloom/blobs
 const z_P = -30   
 const w_P = 10
 
 const coupled = true
+
+# Light
+const shading = true            # ice shades the ocean below it (false: full light everywhere)
+const ice_transmission = 0.1    # fraction of surface PAR passing through a floe
+const PAR₀ = 100                # peak open-water surface PAR (W m⁻²), as OceanBioME's default
+const n_blobs = 6
+const r_blob = 400meter   # e-folding radius of each blob

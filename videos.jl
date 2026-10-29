@@ -1,9 +1,9 @@
 include("constants.jl")
 
 # Grid
-const output_name = "nonlinear_eos_baseline_14_day.mp4"
+const output_name = "nonlinear_eos_moving_blobs.mp4"
 
-dir = string(data_dir, "/nonlinear_eos/baseline_14_day/")
+dir = string(data_dir, "/nonlinear_eos/moving_blobs/")
 
 uₛ = FieldTimeSeries(  string(dir, "surface.jld2") , "u")
 T = FieldTimeSeries(string(dir, "profile.jld2"), "T")
