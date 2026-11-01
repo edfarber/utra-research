@@ -143,7 +143,7 @@ domain = Domain(; north = nboundary, south = sboundary, east = eboundary, west =
 
 # Setup forcing
 # [ initialize with `zero` values that will be populated during coupling ]
-atmos = Atmos(; grid=iceGrid, u = 10, v = 0, temp = -1.8 )
+atmos = Atmos(; grid=iceGrid, u = windSpeed, v = 0, temp = -1.8 )
 ocean = Ocean(; grid=iceGrid, u = 0, v = 0, temp = -1.8 )
 
 # Model options and parameters

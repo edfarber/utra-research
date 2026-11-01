@@ -8,11 +8,46 @@ using CUDA
 using Random
 using Statistics
 using SeawaterPolynomials.TEOS10
+using ArgParse
+
+
+function parse_commandline()
+    s = ArgParseSettings()
+    @add_arg_table! s begin
+        "--length"
+            help = "The number of days to run the sim."
+            arg_type = Int
+            default = 7
+        "--wind"
+            help = "Wind speed"
+            arg_type = Float16
+            default = 0
+        "--data-dir", "-d"
+            help = "The directory to save/load data"
+            arg_type = String
+            default = "./data/"
+        "--cpu", "-c"
+            help = "switches architecture to cpu, from gpu"
+            action = :store_true
+            default = false
+        "--shading"
+            help = "Whether light impacts phytoplankton growth. Default True"
+            action = :store_true
+            default = true
+        "--coupled"
+            help = "Whether ice & wind stresses affect ocean. Default true"
+            action = :store_true
+            default = true
+    end
+    return parse_args(s)
+end
+
+args = parse_commandline()
 
 Random.seed!(42)
 const FT = Float64
-const architecture = GPU()
-const data_dir = "./data/"
+const architecture = args["cpu"] ? CPU() : GPU()
+const data_dir = args["data-dir"]
 const output_dir = "./videos/"
 
 # Grid
@@ -26,7 +61,7 @@ const Ly = Ny*Δy
 const Lz = Nz*Δz # 70 meters deep
 
 # Time
-const simTime = 7days
+const simTime = args["length"] * 1days
 const Δtᵢ = 5seconds                # timestep for ice
 const Δtₒ = 30seconds               # timestep for ice
 const nΔtₒ = Int(simTime/Δtₒ)       # number of ocean timesteps in the simulation
@@ -68,11 +103,12 @@ const P_max = 0.5
 const P_bg = 0.01
 const z_P = -30   
 const w_P = 10
+const windSpeed = args["wind"]
 
-const coupled = true
+const coupled = args["coupled"]
 
 # Light
-const shading = true            # ice shades the ocean below it (false: full light everywhere)
+const shading = args["shading"]            # ice shades the ocean below it (false: full light everywhere)
 const ice_transmission = 0.1    # fraction of surface PAR passing through a floe
 const PAR₀ = 100                # peak open-water surface PAR (W m⁻²), as OceanBioME's default
 const n_blobs = 6
