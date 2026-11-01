@@ -37,16 +37,17 @@ ocnGrid = RectilinearGrid(
 # [ initialize with empty Fields that will be populated during coupling ]
 Qu = Field{Center, Center, Nothing}(ocnGrid) 
 Qv = Field{Center, Center, Nothing}(ocnGrid) 
-u_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Qu), ) 
-v_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Qv), )
+@inline u_bottom_drag(x, y, t, u, v, Cd) = -Cd * u * sqrt(u^2 + v^2)
+@inline v_bottom_drag(x, y, t, u, v, Cd) = -Cd * v * sqrt(u^2 + v^2)
+u_drag_bc = FluxBoundaryCondition(u_bottom_drag, field_dependencies=(:u, :v), parameters=Cdb)
+v_drag_bc = FluxBoundaryCondition(v_bottom_drag, field_dependencies=(:u, :v), parameters=Cdb)
+u_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Qu), bottom = u_drag_bc)
+v_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Qv), bottom = v_drag_bc)
 
-# Ice-shaded surface light
-# [ surface PAR is the open-water daily cycle times a per-column transmission that
-#   `updateIceShading` sets from Subzero's sea-ice fraction every coupling step ]
 using Oceananigans.Architectures: Adapt
 
-struct IceShadedPAR{A, F} <: Function # <: Function so Oceananigans treats it as a continuous BC
-    transmission :: A  # (Nx, Ny) fraction of surface PAR reaching the ocean
+struct IceShadedPAR{A, F} <: Function
+    transmission :: A
     Δx :: F
     Δy :: F
 end
@@ -73,6 +74,7 @@ sig(z::FT, depth::Int) = 1 - (exp((z - depth) / smoothing) / (1 + exp((z - depth
 ocnModel = NonhydrostaticModel(;
     grid=ocnGrid,
     advection=WENO(; order=5),
+    closure = VerticalScalarDiffusivity(ν=νᵥ), # momentum only; tracers keep κ = 0
     biogeochemistry = npzd,
     buoyancy = SeawaterBuoyancy(equation_of_state=TEOS10EquationOfState(), constant_temperature=-1.8), # nonlinear equation of state
     coriolis = FPlane(f=f),
@@ -104,8 +106,8 @@ uₒ(x::FT,y::FT,z::FT) = U * tanh( (y-Ly/2)/δ) + ϵᵘ(x,y,z) # U * tanh( (y-L
 Nᵢ(x::FT,y::FT,z::FT) = N_intercept - N_smooth * exp(z / N_scale)
 Sᵢ(x::FT,y::FT,z::FT) = S_intercept + S_smooth * exp(-z / S_scale)
 Tᵢ(x::FT,y::FT,z::FT) = T_intercept * (-z - T_smooth)^2 - T_scale
-Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * blobs(x, y) * exp(-((z - z_P) / w_P)^2)
-#Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * exp(-((z - z_P) / w_P)^2)
+#Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * blobs(x, y) * exp(-((z - z_P) / w_P)^2)
+Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * exp(-((z - z_P) / w_P)^2)
 
 set!(ocnModel; u=0, v=ϵᵘ, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
 
@@ -141,7 +143,7 @@ domain = Domain(; north = nboundary, south = sboundary, east = eboundary, west =
 
 # Setup forcing
 # [ initialize with `zero` values that will be populated during coupling ]
-atmos = Atmos(; grid=iceGrid, u = 0, v = 0, temp = -1.8 )
+atmos = Atmos(; grid=iceGrid, u = 10, v = 0, temp = -1.8 )
 ocean = Ocean(; grid=iceGrid, u = 0, v = 0, temp = -1.8 )
 
 # Model options and parameters
@@ -153,7 +155,7 @@ my_floe_settings = FloeSettings(
 )
 my_coupling_settings = CouplingSettings( two_way_coupling_on = true, ) # This tells Subzero to calculate ice-ocean stresses
 my_simp_settings = SimplificationSettings( smooth_vertices_on = false, )
-my_coll_settings = CollisionSettings( collisions_on = true, floe_floe_max_overlap = 0.25, )
+my_coll_settings = CollisionSettings( collisions_on = true, floe_floe_max_overlap = 1.0, )
 
 # Initialize floes
 floe_array = initialize_floe_field(

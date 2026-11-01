@@ -1,6 +1,9 @@
-run,growth_per_day,excess_ratio,drawdown,N_used_per_P0,depth_m,patchiness
-nonlinear_eos/baseline,-0.157032,0.280456,-0.006677,-0.141417,31.5876,0.002405
-nonlinear_eos/moving_blobs,-0.008713,0.902096,-0.006484,-0.742188,33.5509,0.683673
-nonlinear_eos/still,-0.156112,0.282778,-0.006636,-0.140545,31.5541,0.002893
-nonlinear_eos/uncoupled,-0.157021,0.280483,-0.006677,-0.141415,31.5870,0.002394
-nonlinear_eos/uncoupled_and_wind,-0.157021,0.280483,-0.006677,-0.141415,31.5870,0.002394
+run,growth_per_day,excess_ratio,drawdown,patchiness
+nonlinear_eos/baseline,-0.157032,0.280456,-0.006677,0.002405
+nonlinear_eos/coupled_and_wind,-0.099261,0.459601,-0.002422,0.033086
+nonlinear_eos/moving_blobs,-0.008713,0.902096,-0.006484,0.683673
+nonlinear_eos/shading_moving,-0.196198,0.194265,-0.016745,0.031042
+nonlinear_eos/shading_still,-0.199502,0.188016,-0.017166,0.071548
+nonlinear_eos/still_blobs,-0.010721,0.880357,-0.006527,0.704228
+nonlinear_eos/still_uniform,-0.156112,0.282778,-0.006636,0.002893
+nonlinear_eos/uncoupled_and_wind,-0.157021,0.280483,-0.006677,0.002394

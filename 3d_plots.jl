@@ -4,7 +4,7 @@ using GLMakie, ColorSchemes
 GLMakie.activate!()
 GLMakie.closeall()
 
-dir = string(data_dir, "nonlinear_eos/baseline/profile.jld2")
+dir = string(data_dir, "nonlinear_eos/moving_blobs/profile.jld2")
 
 N = FieldTimeSeries(dir, "N")
 P = FieldTimeSeries(dir, "P")

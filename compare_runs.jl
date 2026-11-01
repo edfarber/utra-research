@@ -2,19 +2,32 @@ include("constants.jl")
 CairoMakie.activate!()
 
 # Fingerprint of the phytoplankton/nutrient dynamics of every run in data_dir.
-# Each run is described on its own, with no reference run, by four attributes:
+# Each run is described on its own, with no reference run, by three attributes:
 #   growth     : mean net specific growth rate of domain-mean P, (ln P_end - ln P₀) / Δt
 #   drawdown   : fraction of domain-mean N used, (N₀ - N_end) / N₀
-#   depth      : depth of P's center of mass, time mean
 #   patchiness : horizontal coefficient of variation of P, Σₖ σₖ / Σₖ μₖ over levels k, time mean
 # The grid is uniform, so domain means stand in for domain totals.
 #
 # Runs started with different amounts of P (e.g. blobs vs. a full layer) are compared through
-# quantities normalized by the initial inventory:
+# P normalized by its initial inventory:
 #   excess     : P above the uniform background P_bg, relative to its initial value,
 #                (P̄_end - P_bg) / (P̄₀ - P_bg). The background is ~40% of P̄₀ in the blob runs
 #                but ~7% in the layer runs, so P / P₀ alone mixes the two.
-#   N_per_P₀   : nitrogen used per unit of initial P, (N̄₀ - N̄_end) / P̄₀ (both mmol N m⁻³)
+#
+# Runs that differ only slightly (e.g. baseline vs. still_uniform) sit on top of each other in the
+# fingerprint plot, so each run is also plotted as its difference from the reference run that
+# started from the same P̄₀ (fingerprint_diff.png).
+const references = ["baseline", "still_blobs"]
+
+# Related runs plotted together, one fingerprint_<group>.png each. Names are matched within each
+# experiment folder of data_dir (e.g. "baseline" → "nonlinear_eos/baseline").
+const groups = ["blobs"   => ["still_blobs", "moving_blobs"],
+                "uniform" => ["baseline", "still_uniform"],
+                "shading" => ["baseline", "shading_still", "shading_moving"],
+                "wind"    => ["baseline", "uncoupled_and_wind", "coupled_and_wind"]]
+
+experiment(run) = dirname(run)
+in_experiment(exp, name) = isempty(exp) ? name : "$exp/$name"
 
 function find_runs(root)
     runs = String[]
@@ -30,68 +43,65 @@ snapshot(f, n) = Array{Float64}(interior(f[n]))
 
 function fingerprint(run)
     P, N = load_run(run, "P"), load_run(run, "N")
-    _, _, zc = nodes(P)
     Nt = length(P.times)
 
-    P̄, N̄, depth, patchiness = zeros(Nt), zeros(Nt), zeros(Nt), zeros(Nt)
+    P̄, N̄, patchiness = zeros(Nt), zeros(Nt), zeros(Nt)
     for n in 1:Nt
         p = snapshot(P, n)
         μ = vec(mean(p, dims = (1, 2)))
         σ = vec(std(p, dims = (1, 2)))
         P̄[n]          = mean(μ)
         N̄[n]          = mean(snapshot(N, n))
-        depth[n]      = -sum(zc .* μ) / sum(μ)
         patchiness[n] = sum(σ) / sum(μ)
     end
 
     t = P.times ./ day
-    series = (; t, P = P̄ ./ P̄[1], excess = (P̄ .- P_bg) ./ (P̄[1] - P_bg),
-              N = N̄ ./ N̄[1], N_per_P₀ = (N̄[1] .- N̄) ./ P̄[1], depth, patchiness)
+    series = (; t, P₀ = P̄[1], P = P̄ ./ P̄[1], excess = (P̄ .- P_bg) ./ (P̄[1] - P_bg),
+              N = N̄ ./ N̄[1], patchiness)
     scalars = (growth     = log(P̄[end] / P̄[1]) / (t[end] - t[1]),
                excess     = series.excess[end],
                drawdown   = 1 - N̄[end] / N̄[1],
-               N_per_P₀   = series.N_per_P₀[end],
-               depth      = mean(depth),
                patchiness = mean(patchiness))
     return series, scalars
 end
 
 function print_fingerprints(runs, scalars)
-    @printf("\n%-45s %14s %10s %10s %10s %10s %11s\n",
-            "run", "growth (d⁻¹)", "excess", "drawdown", "N used/P₀", "depth (m)", "patchiness")
+    @printf("\n%-45s %14s %10s %10s %11s\n",
+            "run", "growth (d⁻¹)", "excess", "drawdown", "patchiness")
     for run in runs
         s = scalars[run]
-        @printf("%-45s %14.4f %10.4f %10.4f %10.4f %10.2f %11.4f\n",
-                run, s.growth, s.excess, s.drawdown, s.N_per_P₀, s.depth, s.patchiness)
+        @printf("%-45s %14.4f %10.4f %10.4f %11.4f\n",
+                run, s.growth, s.excess, s.drawdown, s.patchiness)
     end
 end
 
 function write_fingerprints(path, runs, scalars)
     open(path, "w") do io
-        println(io, "run,growth_per_day,excess_ratio,drawdown,N_used_per_P0,depth_m,patchiness")
+        println(io, "run,growth_per_day,excess_ratio,drawdown,patchiness")
         for run in runs
             s = scalars[run]
-            @printf(io, "%s,%.6f,%.6f,%.6f,%.6f,%.4f,%.6f\n",
-                    run, s.growth, s.excess, s.drawdown, s.N_per_P₀, s.depth, s.patchiness)
+            @printf(io, "%s,%.6f,%.6f,%.6f,%.6f\n",
+                    run, s.growth, s.excess, s.drawdown, s.patchiness)
         end
     end
 end
 
-function plot_fingerprints(runs, series)
-    fig = Figure(size = (2000, 1000), fontsize = 16)
-    colors = Makie.wong_colors()
-    color(i)     = colors[mod1(i, length(colors))]
-    linestyle(i) = (:solid, :dash, :dot)[mod1(cld(i, length(colors)), 3)]
+const colors = Makie.wong_colors()
+color(i)     = colors[mod1(i, length(colors))]
+linestyle(i) = (:solid, :dash, :dot)[mod1(cld(i, length(colors)), 3)]
 
-    axes = (Axis(fig[1, 1]; title = "Growth: P / P₀", ylabel = "P / P₀", yscale = log10),
+function plot_fingerprints(runs, series, path)
+    fig = Figure(size = (1600, 1000), fontsize = 16)
+
+    # [ log scale so exponential growth/decay is a straight line, but with plain-number ticks:
+    #   P / P₀ spans less than a decade, where log ticks read as 10^-0.1, 10^-0.2, ... ]
+    axes = (Axis(fig[1, 1]; title = "Growth: P / P₀", ylabel = "P / P₀", yscale = log10,
+                 yticks = WilkinsonTicks(6; k_min = 4)),
             Axis(fig[1, 2]; title = "Growth above background: (P - P_bg) / (P₀ - P_bg)",
                  ylabel = "excess P / excess P₀"),
-            Axis(fig[1, 3]; title = "Nutrient use: N / N₀", ylabel = "N / N₀"),
-            Axis(fig[2, 1]; title = "Nutrient use per initial P: (N₀ - N) / P₀", ylabel = "N used / P₀"),
-            Axis(fig[2, 2]; title = "Vertical position: P center of mass", ylabel = "depth (m)",
-                 yreversed = true),
-            Axis(fig[2, 3]; title = "Patchiness of P: Σσ / Σμ", ylabel = "coefficient of variation"))
-    fields = (:P, :excess, :N, :N_per_P₀, :depth, :patchiness)
+            Axis(fig[2, 1]; title = "Nutrient use: N / N₀", ylabel = "N / N₀"),
+            Axis(fig[2, 2]; title = "Patchiness of P: Σσ / Σμ", ylabel = "coefficient of variation"))
+    fields = (:P, :excess, :N, :patchiness)
 
     for ax in axes
         ax.xlabel = "t (days)"
@@ -100,9 +110,56 @@ function plot_fingerprints(runs, series)
         lines!(ax, series[run].t, getproperty(series[run], field);
                color = color(i), linestyle = linestyle(i), label = run)
     end
-    Legend(fig[1:2, 4], axes[1]; framevisible = false)
+    Legend(fig[1:2, 3], axes[1]; framevisible = false)
 
-    save(string(output_dir, "fingerprint.png"), fig)
+    save(path, fig)
+    return fig
+end
+
+function plot_groups(runs, series)
+    for exp in unique(experiment.(runs)), (group, names) in groups
+        members = filter(in(runs), in_experiment.(exp, names))
+        length(members) < 2 && continue
+        tag = isempty(exp) ? group : "$(replace(exp, "/" => "_"))_$group"
+        plot_fingerprints(members, series, string(output_dir, "fingerprint_$tag.png"))
+    end
+end
+
+# Reference run in the same experiment with the same initial P as `run` (nothing if there is none)
+function reference_for(run, series)
+    candidates = in_experiment.(experiment(run), references)
+    i = findfirst(r -> haskey(series, r) && isapprox(series[r].P₀, series[run].P₀; rtol = 1e-3), candidates)
+    return isnothing(i) ? nothing : candidates[i]
+end
+
+function plot_differences(runs, series)
+    fig = Figure(size = (2000, 600), fontsize = 16)
+
+    axes = (Axis(fig[1, 1]; title = "P relative to reference", ylabel = "(P / P_ref) - 1 (%)"),
+            Axis(fig[1, 2]; title = "N relative to reference", ylabel = "(N / N_ref) - 1 (%)"),
+            Axis(fig[1, 3]; title = "Patchiness relative to reference", ylabel = "CV - CV_ref"))
+    diffs = ((s, r) -> 100 .* (s.P ./ r.P .- 1),
+             (s, r) -> 100 .* (s.N ./ r.N .- 1),
+             (s, r) -> s.patchiness .- r.patchiness)
+
+    for ax in axes
+        ax.xlabel = "t (days)"
+        hlines!(ax, 0; color = :black, linewidth = 1, label = "reference ($(join(references, " / ")))")
+    end
+    for (i, run) in enumerate(runs)
+        ref = reference_for(run, series)
+        (isnothing(ref) || ref == run) && continue
+        s, r = series[run], series[ref]
+        n = min(length(s.t), length(r.t))
+        s, r = map(x -> x isa AbstractVector ? x[1:n] : x, s), map(x -> x isa AbstractVector ? x[1:n] : x, r)
+        for (ax, diff) in zip(axes, diffs)
+            lines!(ax, s.t, diff(s, r); color = color(i), linestyle = linestyle(i), linewidth = 2,
+                   label = "$run − $ref")
+        end
+    end
+    Legend(fig[1, 4], axes[1]; framevisible = false)
+
+    save(string(output_dir, "fingerprint_diff.png"), fig)
     return fig
 end
 
@@ -113,4 +170,6 @@ scalars = Dict(run => results[run][2] for run in runs)
 
 print_fingerprints(runs, scalars)
 write_fingerprints(string(output_dir, "fingerprint.csv"), runs, scalars)
-display(plot_fingerprints(runs, series))
+plot_fingerprints(runs, series, string(output_dir, "fingerprint.png"))
+plot_groups(runs, series)
+plot_differences(runs, series)

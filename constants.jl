@@ -48,6 +48,8 @@ const hmean = 0.5 # mean sea ice thickness
 const Δh = 0.1    # sea ice thickness variability
 const Cio = 3e-3  # ice-ocean drag coefficient
 const ρₒ = 1030   # ocean density
+const Cdb = 3e-3  # ocean bottom drag coefficient (momentum sink for the wind input)
+const νᵥ = 5e-2   # vertical eddy viscosity (m² s⁻¹), carries surface stress down to the bottom
 
 ## Initial conditions
 const U = 0.025
@@ -63,7 +65,7 @@ const T_intercept = 2.06617731e-04
 const T_smooth = 5.16924495e+01
 const T_scale = 1.55432913
 const P_max = 0.5
-const P_bg = 0.01    # uniform background phytoplankton under the bloom/blobs
+const P_bg = 0.01
 const z_P = -30   
 const w_P = 10
 
