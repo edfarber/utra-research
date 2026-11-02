@@ -1,15 +1,10 @@
 include("constants.jl")
 
-# Grid
-const output_name = "nonlinear_eos_coupled_wind.mp4"
-
-dir = string(data_dir, "/nonlinear_eos/coupled_wind/")
-
-uₛ = FieldTimeSeries(  string(dir, "surface.jld2") , "u")
-T = FieldTimeSeries(string(dir, "profile.jld2"), "T")
-N = FieldTimeSeries(string(dir, "profile.jld2"), "N")
-P = FieldTimeSeries(string(dir, "profile.jld2"), "P")
-file = jldopen(string(dir, "floes.jld2"), "r")
+uₛ = FieldTimeSeries(  string(data_dir, "surface.jld2") , "u")
+T = FieldTimeSeries(string(data_dir, "profile.jld2"), "T")
+N = FieldTimeSeries(string(data_dir-dir, "profile.jld2"), "N")
+P = FieldTimeSeries(string(data_dir, "profile.jld2"), "P")
+file = jldopen(string(data_dir), "r")
 
 floePolys = file["poly"]
 floeKeys = keys(floePolys)

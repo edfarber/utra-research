@@ -26,6 +26,10 @@ function parse_commandline()
             help = "The directory to save/load data"
             arg_type = String
             default = "./data/"
+        "--output-name"
+            help = "The name of the video file."
+            arg_type = String
+            default = "test.mp4"
         "--cpu", "-c"
             help = "switches architecture to cpu, from gpu"
             action = :store_true
@@ -48,7 +52,7 @@ Random.seed!(42)
 const FT = Float64
 const architecture = args["cpu"] ? CPU() : GPU()
 const data_dir = args["data-dir"]
-const output_dir = "./videos/"
+const output_name = args["output-name"]
 
 # Grid
 const Δx = const Δy = 50meter
