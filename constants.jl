@@ -20,8 +20,8 @@ function parse_commandline()
             default = 7
         "--wind"
             help = "Wind speed"
-            arg_type = Float16
-            default = 0
+            arg_type = Float64
+            default = 0.0
         "--data-dir", "-d"
             help = "The directory to save/load data"
             arg_type = String
@@ -33,15 +33,14 @@ function parse_commandline()
         "--cpu", "-c"
             help = "switches architecture to cpu, from gpu"
             action = :store_true
-            default = false
-        "--shading"
-            help = "Whether light impacts phytoplankton growth. Default True"
-            action = :store_true
-            default = true
-        "--coupled"
-            help = "Whether ice & wind stresses affect ocean. Default true"
-            action = :store_true
-            default = true
+        "--no-shading"
+            help = "Disable ice shading of phytoplankton growth"
+            dest_name = "shading"
+            action = :store_false
+        "--uncoupled"
+            help = "Disable ice & wind stresses on the ocean"
+            dest_name = "coupled"
+            action = :store_false
     end
     return parse_args(s)
 end
@@ -51,7 +50,8 @@ args = parse_commandline()
 Random.seed!(42)
 const FT = Float64
 const architecture = args["cpu"] ? CPU() : GPU()
-const data_dir = args["data-dir"]
+const data_dir = joinpath(args["data-dir"], "") # always ends in a separator
+const output_dir = "./videos/"
 const output_name = args["output-name"]
 
 # Grid

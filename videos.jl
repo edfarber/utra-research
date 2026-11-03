@@ -2,15 +2,18 @@ include("constants.jl")
 
 uₛ = FieldTimeSeries(  string(data_dir, "surface.jld2") , "u")
 T = FieldTimeSeries(string(data_dir, "profile.jld2"), "T")
-N = FieldTimeSeries(string(data_dir-dir, "profile.jld2"), "N")
+N = FieldTimeSeries(string(data_dir, "profile.jld2"), "N")
 P = FieldTimeSeries(string(data_dir, "profile.jld2"), "P")
-file = jldopen(string(data_dir), "r")
+file = jldopen(string(data_dir, "floes.jld2"), "r")
 
 floePolys = file["poly"]
 floeKeys = keys(floePolys)
 xc, yc, zc = nodes(T)
 
-n = Observable( length(uₛ.times))
+# Output files can differ in length if the run stopped between writer flushes
+nFrames = minimum(length, (uₛ.times, T.times, floeKeys))
+
+n = Observable(nFrames)
 uₛₙ = @lift uₛ[$n]
 floesₙ = @lift floePolys[ floeKeys[$n] ]
 tLabel = @lift @sprintf( "t = %.2f days",(uₛ.times[$n]/day))
@@ -49,7 +52,7 @@ rowgap!(fh.layout, 0)
 
 display(fh)
 
-frames = 1:length(uₛ.times)
+frames = 1:nFrames
 CairoMakie.record(fh, string(output_dir, output_name), frames, framerate=24) do i
     n[] = i
 end

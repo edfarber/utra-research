@@ -61,7 +61,7 @@ Adapt.adapt_structure(to, s::IceShadedPAR) = IceShadedPAR(Adapt.adapt(to, s.tran
     return transmission * PAR₀ * max(0, cos(t * π / 12hours))
 end
 
-ice_light = architecture == GPU() ? CUDA.ones(FT, Nx, Ny) : ones(FT, Nx, Ny)
+ice_light = architecture isa GPU ? CUDA.ones(FT, Nx, Ny) : ones(FT, Nx, Ny)
 surface_PAR = IceShadedPAR(ice_light, FT(Δx), FT(Δy))
 
 # NPZD
@@ -209,7 +209,7 @@ function updateSurfaceFluxes(sim)
     # [ note, by convention, Oceananigans wants the opposite sign from Subzero ]
     # [ note, when running Oceananigans with GPUs, these need to be converted to CuArrays ]
 
-    if architecture == GPU()
+    if architecture isa GPU
         temp_x = CUDA.CuArray(-iceSimulation.model.ocean.τx./ρₒ)
         temp_y = CUDA.CuArray(-iceSimulation.model.ocean.τy./ρₒ)
     else
