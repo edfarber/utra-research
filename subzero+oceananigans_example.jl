@@ -120,11 +120,10 @@ else
     Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * exp(-((z - z_P) / w_P)^2)
 end
 
-if still
-    uₒ = 0
-end
+# [ uₒ is a function, so it can't be reassigned; pick the initial u separately ]
+u_init = still ? 0 : uₒ
 
-set!(ocnModel; u=uₒ, v=ϵᵘ, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
+set!(ocnModel; u=u_init, v=ϵᵘ, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
 
 # Setup output diagnostics
 u,v,w = ocnModel.velocities
