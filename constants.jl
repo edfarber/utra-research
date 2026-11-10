@@ -47,12 +47,10 @@ function parse_commandline()
             action = :store_false
         "--still"
             help = "Disable ocean currents"
-            dest_name = "still"
-            action = :store_false
+            action = :store_true
         "--blobs"
-            help = "Adds blobs"
-            dest_name = "use-blobs"
-            action = :store_false
+            help = "Start phytoplankton in blobs instead of a uniform layer"
+            action = :store_true
     end
     return parse_args(s)
 end
@@ -62,6 +60,7 @@ args = parse_commandline()
 Random.seed!(42)
 const FT = Float64
 const architecture = args["cpu"] ? CPU() : GPU()
+@info "Running on $(architecture) with $(Threads.nthreads()) Julia thread(s)"
 const data_dir = joinpath(args["data-dir"], "") # always ends in a separator
 const output_dir = "./videos/"
 const output_name = args["output-name"]
