@@ -49,6 +49,10 @@ function parse_commandline()
             help = "Disable ocean currents"
             dest_name = "still"
             action = :store_false
+        "--blobs"
+            help = "Adds blobs"
+            dest_name = "use-blobs"
+            action = :store_false
     end
     return parse_args(s)
 end
@@ -136,3 +140,4 @@ const ρₐ = 1.2 # atmospheric density
 τy = - ρₐ / ρₒ * cᴰ * u_y * sqrt(u_x^2 + u_y^2)
 
 const still = args["still"]
+const use_blobs = args["blobs"]

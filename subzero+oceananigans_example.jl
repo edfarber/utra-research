@@ -113,8 +113,12 @@ uₒ(x::FT,y::FT,z::FT) = U * tanh( (y-Ly/2)/δ) + ϵᵘ(x,y,z) # U * tanh( (y-L
 Nᵢ(x::FT,y::FT,z::FT) = N_intercept - N_smooth * exp(z / N_scale)
 Sᵢ(x::FT,y::FT,z::FT) = S_intercept + S_smooth * exp(-z / S_scale)
 Tᵢ(x::FT,y::FT,z::FT) = T_intercept * (-z - T_smooth)^2 - T_scale
-#Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * blobs(x, y) * exp(-((z - z_P) / w_P)^2)
-Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * exp(-((z - z_P) / w_P)^2)
+
+if use_blobs
+    Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * blobs(x, y) * exp(-((z - z_P) / w_P)^2)
+else
+    Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * exp(-((z - z_P) / w_P)^2)
+end
 
 if still
     uₒ = 0
