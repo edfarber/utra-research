@@ -247,7 +247,10 @@ function updateIceShading()
 end
 
 tstepnᵢ = 0 # current timestep number for sea ice
+const ice_seconds = Ref(0.0)  # wall time spent in the ice model, for the hourly progress report
+const wall_start = time()
 function runIceModel(sim)
+    t0 = time()
     # Update ocean velocities
     compute!(uᶜᶜˢ)
     compute!(vᶜᶜˢ)
@@ -261,7 +264,14 @@ function runIceModel(sim)
         tstepnᵢ += 1
     end
     updateIceShading()
+    ice_seconds[] += time() - t0
     return nothing
+end
+
+function reportProgress(sim)
+    wall = time() - wall_start
+    @info @sprintf("sim time %s | wall %.1f min | ice model %.0f%% of wall time",
+                   prettytime(sim), wall / 60, 100 * ice_seconds[] / wall)
 end
 
 function checkNaN(sim)
@@ -283,6 +293,7 @@ if coupled
 end
 add_callback!(ocnSimulation, runIceModel, TimeInterval(ΔtCpl))
 add_callback!(ocnSimulation, checkNaN, TimeInterval(1hours))
+add_callback!(ocnSimulation, reportProgress, TimeInterval(6hours))
 
 ################################################################################
 ## RUN

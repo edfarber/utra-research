@@ -18,6 +18,10 @@ function parse_commandline()
             help = "The number of days to run the sim."
             arg_type = Int
             default = 7
+        "--ice-dt"
+            help = "Ice model timestep in seconds; must divide 300 (the coupling interval) and 600 (the output interval)"
+            arg_type = Int
+            default = 5
         "--wind-x"
             help = "Wind speed in the X direction"
             arg_type = Float64
@@ -77,15 +81,17 @@ const Lz = Nz*Δz # 70 meters deep
 
 # Time
 const simTime = args["length"] * 1days
-const Δtᵢ = 5seconds                # timestep for ice
-const Δtₒ = 30seconds               # timestep for ice
+const Δtᵢ = args["ice-dt"] * seconds  # timestep for ice
+const Δtₒ = 30seconds               # timestep for ocean
+const ΔtCpl = 5minutes              # coupling frequency
+const outputΔt = 10minutes          # output frequency timestep
+(ΔtCpl % Δtᵢ == 0 && outputΔt % Δtᵢ == 0) ||
+    error("--ice-dt must divide the coupling interval ($(ΔtCpl)s) and the output interval ($(outputΔt)s)")
 const nΔtₒ = Int(simTime/Δtₒ)       # number of ocean timesteps in the simulation
 const nΔtᵢ = Int(simTime/Δtᵢ)       # number of ice timesteps in the simulation
-const ΔtCpl = 5minutes              # coupling frequency
 const nΔtCpl = Int(simTime/ΔtCpl)   # number of coupling timesteps 
 const subcyclenᵢ = Int(ΔtCpl/Δtᵢ)   # number of ice timesteps per coupling step
 const subcyclenₒ = Int(ΔtCpl/Δtₒ)   # number of ocean timesteps per coupling step
-const outputΔt = 10minutes          # output frequency timestep
 const outputnᵢ =  Int(outputΔt/Δtᵢ) # output frequency number for ice
 
 ################################################################################
