@@ -45,6 +45,10 @@ function parse_commandline()
             help = "Disable ice & wind stresses on the ocean"
             dest_name = "coupled"
             action = :store_false
+        "--still"
+            help = "Disable ocean currents"
+            dest_name = "still"
+            action = :store_false
     end
     return parse_args(s)
 end
@@ -130,3 +134,5 @@ const cᴰ = 2e-3 # dimensionless drag coefficient
 const ρₐ = 1.2 # atmospheric density
 τx = - ρₐ / ρₒ * cᴰ * u_x * sqrt(u_x^2 + u_y^2)
 τy = - ρₐ / ρₒ * cᴰ * u_y * sqrt(u_x^2 + u_y^2)
+
+const still = args["still"]
