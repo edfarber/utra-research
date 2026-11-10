@@ -18,8 +18,12 @@ function parse_commandline()
             help = "The number of days to run the sim."
             arg_type = Int
             default = 7
-        "--wind"
-            help = "Wind speed"
+        "--wind-x"
+            help = "Wind speed in the X direction"
+            arg_type = Float64
+            default = 0.0
+        "--wind-y"
+            help = "Wind speed in the Y direction"
             arg_type = Float64
             default = 0.0
         "--data-dir", "-d"
@@ -107,7 +111,8 @@ const P_max = 0.5
 const P_bg = 0.01
 const z_P = -30   
 const w_P = 10
-const windSpeed = args["wind"]
+const windSpeedX = args["wind-x"]
+const windSpeedY = args["wind-y"]
 
 const coupled = args["coupled"]
 
@@ -117,3 +122,11 @@ const ice_transmission = 0.1    # fraction of surface PAR passing through a floe
 const PAR₀ = 100                # peak open-water surface PAR (W m⁻²), as OceanBioME's default
 const n_blobs = 6
 const r_blob = 400meter   # e-folding radius of each blob
+
+# Wind stress
+const u_x = args["wind-x"] # wind speed above ocean
+const u_y = args["wind-y"] # wind speed above ocean
+const cᴰ = 2e-3 # dimensionless drag coefficient
+const ρₐ = 1.2 # atmospheric density
+τx = - ρₐ / ρₒ * cᴰ * u_x * sqrt(u_x^2 + u_y^2)
+τy = - ρₐ / ρₒ * cᴰ * u_y * sqrt(u_x^2 + u_y^2)
