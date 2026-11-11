@@ -126,18 +126,25 @@ u_init = still ? 0 : uₒ
 set!(ocnModel; u=u_init, v=ϵᵘ, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
 
 # Setup output diagnostics
+# [ remove daily part files left over from an earlier run in this directory, or the merge
+#   at the end would mix them into this run's output ]
+for f in (isdir(data_dir) ? readdir(data_dir) : String[])
+    occursin(r"^(surface|profile)_part\d+\.jld2$", f) && rm(joinpath(data_dir, f))
+end
 u,v,w = ocnModel.velocities
 PAR = ocnModel.biogeochemistry.light_attenuation.field
 surfaceOutputs = (; u, v, PAR, ocnModel.tracers... )
 ocnSimulation.output_writers[:top] = JLD2Writer(  ocnModel, surfaceOutputs;
                                                         filename = string(data_dir, "surface"),
                                                         schedule = TimeInterval(outputΔt),
+                                                        file_splitting = TimeInterval(1day),
                                                         overwrite_existing = true,
                                                         indices = (:, :, ocnGrid.Nz) )
 
 ocnSimulation.output_writers[:profile] = JLD2Writer(  ocnModel, surfaceOutputs;
                                                         filename = string(data_dir, "profile"),
                                                         schedule = TimeInterval(outputΔt),
+                                                        file_splitting = TimeInterval(1day),
                                                         overwrite_existing = true,
                                                         indices = (:, :, :)  )
 
@@ -187,7 +194,9 @@ iceModel = Model(; grid=iceGrid, ocean=ocean, atmos=atmos, domain=domain, floes=
 
 # Setup output diagnostics
 # initwriter = InitialStateOutputWriter(dir = "./", overwrite = true)
-floewriter = FloeOutputWriter(outputnᵢ, dir = data_dir, overwrite = true)
+# [ only the fields the plotting scripts use; writing all ~40 Floe fields made every write slower ]
+floewriter = FloeOutputWriter(outputnᵢ, dir = data_dir, overwrite = true,
+                              outputs = [:poly, :centroid, :u, :v, :height, :area])
 writers = OutputWriters(floewriter)
 
 # Setup simulation
@@ -277,8 +286,13 @@ function reportProgress(sim)
     Δsim = time(sim) - last_report[].simtime
     floes = iceSimulation.model.floes
     nverts = sum(p -> Subzero.GI.npoint(Subzero.GI.getexterior(p)), floes.poly; init = 0)
-    files = filter(f -> endswith(f, ".jld2"), readdir(data_dir))
-    sizes = join(("$(f) $(round(filesize(joinpath(data_dir, f)) / 1e9, digits = 2)) GB" for f in files), ", ")
+    # [ total per output, adding up the daily _partN files ]
+    totals = Dict{String, Float64}()
+    for f in filter(f -> endswith(f, ".jld2"), readdir(data_dir))
+        key = replace(f, r"_part\d+\.jld2$" => ".jld2")
+        totals[key] = get(totals, key, 0.0) + filesize(joinpath(data_dir, f)) / 1e9
+    end
+    sizes = join(("$(k) $(round(v, digits = 2)) GB" for (k, v) in sort(collect(totals))), ", ")
     # [ Subzero and Oceananigans both export `prettytime`, so it has to be qualified ]
     @printf("[progress] sim %s | %.1f wall min per sim day | ice %.0f%% | floes %d, vertices %d | %s\n",
             Oceananigans.Utils.prettytime(sim), (Δwall / 60) / (Δsim / 1days), 100 * Δice / Δwall,
@@ -314,3 +328,8 @@ add_callback!(ocnSimulation, reportProgress, TimeInterval(6hours))
 ################################################################################
 
 Oceananigans.run!(ocnSimulation)
+
+# Join the daily output files back into surface.jld2 and profile.jld2 for the plotting scripts
+include("merge_parts.jl")
+merge_parts(data_dir, "surface")
+merge_parts(data_dir, "profile")
