@@ -279,9 +279,9 @@ function reportProgress(sim)
     nverts = sum(p -> Subzero.GI.npoint(Subzero.GI.getexterior(p)), floes.poly; init = 0)
     files = filter(f -> endswith(f, ".jld2"), readdir(data_dir))
     sizes = join(("$(f) $(round(filesize(joinpath(data_dir, f)) / 1e9, digits = 2)) GB" for f in files), ", ")
-    @printf("[progress] sim %s | %.1f wall min per sim day | ice %.0f%% | floes %d, vertices %d | %s
-",
-            prettytime(sim), (Δwall / 60) / (Δsim / 1days), 100 * Δice / Δwall,
+    # [ Subzero and Oceananigans both export `prettytime`, so it has to be qualified ]
+    @printf("[progress] sim %s | %.1f wall min per sim day | ice %.0f%% | floes %d, vertices %d | %s\n",
+            Oceananigans.Utils.prettytime(sim), (Δwall / 60) / (Δsim / 1days), 100 * Δice / Δwall,
             length(floes), nverts, sizes)
     flush(stdout)
     last_report[] = (wall = now, ice = ice_seconds[], simtime = time(sim))
