@@ -247,8 +247,7 @@ function updateIceShading()
 end
 
 tstepnᵢ = 0 # current timestep number for sea ice
-const ice_seconds = Ref(0.0)  # wall time spent in the ice model, for the hourly progress report
-const wall_start = time()
+const ice_seconds = Ref(0.0)  # wall time spent in the ice model, for the progress report
 function runIceModel(sim)
     t0 = time()
     # Update ocean velocities
@@ -268,10 +267,25 @@ function runIceModel(sim)
     return nothing
 end
 
+# Progress report, per interval rather than cumulative, so a slowdown shows up as a trend.
+# [ println + flush, since @info lines from callbacks weren't reaching the Slurm log ]
+const last_report = Ref((wall = time(), ice = 0.0, simtime = 0.0))
 function reportProgress(sim)
-    wall = time() - wall_start
-    @info @sprintf("sim time %s | wall %.1f min | ice model %.0f%% of wall time",
-                   prettytime(sim), wall / 60, 100 * ice_seconds[] / wall)
+    now = time()
+    Δwall = now - last_report[].wall
+    Δice = ice_seconds[] - last_report[].ice
+    Δsim = time(sim) - last_report[].simtime
+    floes = iceSimulation.model.floes
+    nverts = sum(c -> length(c[1]), floes.coords; init = 0)
+    files = filter(f -> endswith(f, ".jld2"), readdir(data_dir))
+    sizes = join(("$(f) $(round(filesize(joinpath(data_dir, f)) / 1e9, digits = 2)) GB" for f in files), ", ")
+    @printf("[progress] sim %s | %.1f wall min per sim day | ice %.0f%% | floes %d, vertices %d | %s
+",
+            prettytime(sim), (Δwall / 60) / (Δsim / 1days), 100 * Δice / Δwall,
+            length(floes), nverts, sizes)
+    flush(stdout)
+    last_report[] = (wall = now, ice = ice_seconds[], simtime = time(sim))
+    return nothing
 end
 
 function checkNaN(sim)
