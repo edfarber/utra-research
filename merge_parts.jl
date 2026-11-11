@@ -1,5 +1,5 @@
-# Joins Oceananigans' split output (<name>_part1.jld2, <name>_part2.jld2, ...) into a single
-# <name>.jld2, so the plotting scripts can keep reading one file with `backend = OnDisk()`.
+# Joins the sim's daily output files (<name>_part1.jld2, <name>_part2.jld2, ...) into a single
+# <name>.jld2 for surface, profile and floes, so the plotting scripts can keep reading one file.
 #
 # The sim calls this at the end of a run. If a run stopped early (time limit, NaN check),
 # run it by hand on that run's data directory:
@@ -10,6 +10,7 @@
 # (timeseries/<field>/<iteration>) of the later parts are copied into it. Those are plain
 # numbers and arrays, so no Oceananigans types have to be loaded to copy them.
 using JLD2
+using Subzero   # so the floe polygons are read back as their real types, not reconstructed ones
 
 function part_paths(dir, name)
     pattern = Regex("^" * name * "_part(\\d+)\\.jld2\$")
@@ -47,8 +48,33 @@ function merge_parts(dir, name)
     return nothing
 end
 
+# Floe output (written by the sim's writeFloes) has one group per field, <field>/<tstep>.
+function merge_floe_parts(dir)
+    parts = part_paths(dir, "floes")
+    isempty(parts) && return nothing
+    target = joinpath(dir, "floes.jld2")
+    isfile(target) && error("$target already exists; move it away before merging the parts")
+
+    println("Merging $(length(parts)) parts into $target")
+    jldopen(parts[1], "r+") do dest
+        for path in parts[2:end]
+            jldopen(path, "r") do src
+                for field in keys(src), key in keys(src[field])
+                    entry = "$field/$key"
+                    haskey(dest, entry) || (dest[entry] = src[entry])
+                end
+            end
+            rm(path)
+        end
+    end
+
+    mv(parts[1], target)
+    return nothing
+end
+
 if abspath(PROGRAM_FILE) == @__FILE__
     dir = isempty(ARGS) ? "./data/" : ARGS[1]
     merge_parts(dir, "surface")
     merge_parts(dir, "profile")
+    merge_floe_parts(dir)
 end

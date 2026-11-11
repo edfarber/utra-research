@@ -126,10 +126,11 @@ u_init = still ? 0 : uₒ
 set!(ocnModel; u=u_init, v=ϵᵘ, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
 
 # Setup output diagnostics
-# [ remove daily part files left over from an earlier run in this directory, or the merge
-#   at the end would mix them into this run's output ]
-for f in (isdir(data_dir) ? readdir(data_dir) : String[])
-    occursin(r"^(surface|profile)_part\d+\.jld2$", f) && rm(joinpath(data_dir, f))
+# [ remove output left over from an earlier run in this directory, or the merge at the end
+#   would mix it into this run's output ]
+mkpath(data_dir)
+for f in readdir(data_dir)
+    occursin(r"^(surface|profile|floes)_part\d+\.jld2$|^floes\.jld2$", f) && rm(joinpath(data_dir, f))
 end
 u,v,w = ocnModel.velocities
 PAR = ocnModel.biogeochemistry.light_attenuation.field
@@ -194,10 +195,9 @@ iceModel = Model(; grid=iceGrid, ocean=ocean, atmos=atmos, domain=domain, floes=
 
 # Setup output diagnostics
 # initwriter = InitialStateOutputWriter(dir = "./", overwrite = true)
-# [ only the fields the plotting scripts use; writing all ~40 Floe fields made every write slower ]
-floewriter = FloeOutputWriter(outputnᵢ, dir = data_dir, overwrite = true,
-                              outputs = [:poly, :centroid, :u, :v, :height, :area])
-writers = OutputWriters(floewriter)
+# [ floe output is written by `writeFloes` below, into one file per sim day; Subzero's own
+#   writer reopens a single ever-growing file on every write, which got slower all run ]
+writers = OutputWriters()
 
 # Setup simulation
 iceSimulation = Subzero.Simulation(
@@ -257,6 +257,28 @@ end
 
 tstepnᵢ = 0 # current timestep number for sea ice
 const ice_seconds = Ref(0.0)  # wall time spent in the ice model, for the progress report
+const floe_write_seconds = Ref(0.0)  # part of ice_seconds spent writing floe output
+
+# Floe output, in the same layout Subzero's FloeOutputWriter used (<field>/<tstep>), but split
+# into floes_part1.jld2, floes_part2.jld2, ... one per sim day; merge_parts.jl joins them at the end.
+# [ only the fields the plotting scripts use, to keep each write small ]
+const floe_outputs = (:poly, :centroid, :u, :v, :height, :area)
+function writeFloes(tstep)
+    t0 = time()
+    part = floor(Int, tstep * Δtᵢ / 1day) + 1
+    # [ Subzero's writer saved the floes after adding the "ghost" copies of floes that cross the
+    #   periodic east/west boundary, so videos draw both sides of a wrapped floe. Do the same, on a
+    #   copy, so the model's own floe list is left exactly as Subzero expects it ]
+    floes = deepcopy(iceSimulation.model.floes)
+    Subzero.add_ghosts!(floes, iceSimulation.model.domain)
+    jldopen(joinpath(data_dir, "floes_part$(part).jld2"), "a+") do file
+        for name in floe_outputs
+            file["$(name)/$(tstep)"] = getproperty(floes, name)
+        end
+    end
+    floe_write_seconds[] += time() - t0
+    return nothing
+end
 function runIceModel(sim)
     t0 = time()
     # Update ocean velocities
@@ -268,6 +290,8 @@ function runIceModel(sim)
     # Loop through the number of timesteps in the subcycle, running the model forward
     for _ in 1:subcyclenᵢ
         global tstepnᵢ
+        # [ same timing as Subzero's writer: the state at the start of every outputnᵢ-th step ]
+        tstepnᵢ % outputnᵢ == 0 && writeFloes(tstepnᵢ)
         Subzero.timestep_sim!( iceSimulation, tstepnᵢ )
         tstepnᵢ += 1
     end
@@ -278,11 +302,12 @@ end
 
 # Progress report, per interval rather than cumulative, so a slowdown shows up as a trend.
 # [ println + flush, since @info lines from callbacks weren't reaching the Slurm log ]
-const last_report = Ref((wall = time(), ice = 0.0, simtime = 0.0))
+const last_report = Ref((wall = time(), ice = 0.0, floe = 0.0, simtime = 0.0))
 function reportProgress(sim)
     now = time()
     Δwall = now - last_report[].wall
     Δice = ice_seconds[] - last_report[].ice
+    Δfloe = floe_write_seconds[] - last_report[].floe
     Δsim = time(sim) - last_report[].simtime
     floes = iceSimulation.model.floes
     nverts = sum(p -> Subzero.GI.npoint(Subzero.GI.getexterior(p)), floes.poly; init = 0)
@@ -294,11 +319,11 @@ function reportProgress(sim)
     end
     sizes = join(("$(k) $(round(v, digits = 2)) GB" for (k, v) in sort(collect(totals))), ", ")
     # [ Subzero and Oceananigans both export `prettytime`, so it has to be qualified ]
-    @printf("[progress] sim %s | %.1f wall min per sim day | ice %.0f%% | floes %d, vertices %d | %s\n",
-            Oceananigans.Utils.prettytime(sim), (Δwall / 60) / (Δsim / 1days), 100 * Δice / Δwall,
+    @printf("[progress] sim %s | %.1f wall min per sim day | ice %.0f%% (floe writes %.0f%%) | floes %d, vertices %d | %s\n",
+            Oceananigans.Utils.prettytime(sim), (Δwall / 60) / (Δsim / 1days), 100 * Δice / Δwall, 100 * Δfloe / Δwall,
             length(floes), nverts, sizes)
     flush(stdout)
-    last_report[] = (wall = now, ice = ice_seconds[], simtime = time(sim))
+    last_report[] = (wall = now, ice = ice_seconds[], floe = floe_write_seconds[], simtime = time(sim))
     return nothing
 end
 
@@ -333,3 +358,4 @@ Oceananigans.run!(ocnSimulation)
 include("merge_parts.jl")
 merge_parts(data_dir, "surface")
 merge_parts(data_dir, "profile")
+merge_floe_parts(data_dir)
