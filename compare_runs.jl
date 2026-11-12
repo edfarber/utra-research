@@ -27,11 +27,20 @@ CairoMakie.activate!()
 const baseline   = args["baseline"]
 const references = [baseline, "still_blobs"]
 
+# Runs whose closest reference differs from the default (the reference with the same P̄₀), so
+# that each difference isolates a single switch. shading_still differs from the baseline both in
+# shading and in currents; still_uniform differs from it only in shading.
+const reference_overrides = Dict("shading_still" => "still_uniform")
+
+# Runs drawn dashed and on top of the others, because they lie exactly under another run
+# (shading_moving and shading_still are the same with no shading, apart from KE).
+const dashed_runs = ["shading_moving"]
+
 # Related runs plotted together, one fingerprint_<group>.png each, always with the baseline added.
 # Names are matched within each experiment folder of data_dir (e.g. "baseline" → "nonlinear_eos/baseline").
 const groups = ["blobs"   => ["still_blobs", "moving_blobs"],
                 "uniform" => ["still_uniform"],
-                "shading" => ["shading_still", "shading_moving"],
+                "shading" => ["still_uniform", "shading_still", "shading_moving"],
                 "wind"    => ["uncoupled_and_wind", "coupled_and_wind"]]
 
 experiment(run) = dirname(run)
@@ -106,12 +115,15 @@ color(i)     = colors[mod1(i, length(colors))]
 linestyle(i) = (:solid, :dash, :dot)[mod1(cld(i, length(colors)), 3)]
 
 is_baseline(run) = basename(run) == baseline
+is_dashed(run)   = basename(run) in dashed_runs
 
 # Line style of each run, fixed across all figures so a run looks the same in every plot.
 # The baseline is a thick black line; the other runs take colors in order.
 function run_styles(runs)
     others = sort(filter(!is_baseline, runs))
-    styles = Dict{String, Any}(run => (color = color(i), linestyle = linestyle(i), linewidth = 2)
+    styles = Dict{String, Any}(run => (color = color(i),
+                                       linestyle = is_dashed(run) ? :dash : linestyle(i),
+                                       linewidth = is_dashed(run) ? 3 : 2)
                                for (i, run) in enumerate(others))
     for run in filter(is_baseline, runs)
         styles[run] = (color = :black, linestyle = :solid, linewidth = 3)
@@ -119,8 +131,12 @@ function run_styles(runs)
     return styles
 end
 
-# Baseline first, then the others in a fixed order, so legends read the same in every figure
-plot_order(runs) = [sort(filter(is_baseline, runs)); sort(filter(!is_baseline, runs))]
+# Baseline first, then the others in a fixed order, so legends read the same in every figure.
+# Dashed runs go last, so they are drawn on top of the run they hide under.
+function plot_order(runs)
+    others = sort(filter(!is_baseline, runs))
+    return [sort(filter(is_baseline, runs)); filter(!is_dashed, others); filter(is_dashed, others)]
+end
 
 const fields = (:P, :excess, :N, :patchiness, :KE)
 
@@ -177,6 +193,12 @@ end
 
 # Reference run in the same experiment with the same initial P as `run` (nothing if there is none)
 function reference_for(run, series)
+    override = get(reference_overrides, basename(run), nothing)
+    if !isnothing(override)
+        ref = in_experiment(experiment(run), override)
+        haskey(series, ref) && return ref
+        @warn "reference $ref for $run not found; using the default reference"
+    end
     candidates = in_experiment.(experiment(run), references)
     i = findfirst(r -> haskey(series, r) && isapprox(series[r].P₀, series[run].P₀; rtol = 1e-3), candidates)
     return isnothing(i) ? nothing : candidates[i]
@@ -198,7 +220,7 @@ function plot_differences(runs, series, styles, limits)
     for ax in axes
         ax.xlabel = "t (days)"
         xlims!(ax, limits.t...)
-        hlines!(ax, 0; color = :black, linewidth = 3, label = "reference ($(join(references, " / ")))")
+        hlines!(ax, 0; color = :black, linewidth = 3, label = "reference (each line: run − ref)")
     end
     for run in plot_order(runs)
         ref = reference_for(run, series)

@@ -46,7 +46,7 @@ function parse_commandline()
             dest_name = "shading"
             action = :store_false
         "--uncoupled"
-            help = "Disable ice & wind stresses on the ocean"
+            help = "Fully uncouple ice and ocean: no ice or wind stress on the ocean, and the ice does not feel ocean currents (ice shading still applies unless --no-shading)"
             dest_name = "coupled"
             action = :store_false
         "--still"

@@ -38,8 +38,12 @@ ocnGrid = RectilinearGrid(
 Qu = Field{Center, Center, Nothing}(ocnGrid) 
 Qv = Field{Center, Center, Nothing}(ocnGrid)
 
-set!(Qu, τx)
-set!(Qv, τy)
+# [ uncoupled: neither the ice nor the wind puts stress on the ocean, so Qu and Qv stay zero.
+#   coupled: start from the open-water wind stress until the first coupling step replaces it ]
+if coupled
+    set!(Qu, τx)
+    set!(Qv, τy)
+end
 
 @inline u_bottom_drag(x, y, t, u, v, Cd) = -Cd * u * sqrt(u^2 + v^2)
 @inline v_bottom_drag(x, y, t, u, v, Cd) = -Cd * v * sqrt(u^2 + v^2)
@@ -175,7 +179,7 @@ my_floe_settings = FloeSettings(
     min_floe_area = 1e4,
     maximum_ξ = 1
 )
-my_coupling_settings = CouplingSettings( two_way_coupling_on = true, ) # This tells Subzero to calculate ice-ocean stresses
+my_coupling_settings = CouplingSettings( two_way_coupling_on = coupled, ) # This tells Subzero to calculate ice-ocean stresses [ not needed when uncoupled ]
 my_simp_settings = SimplificationSettings( smooth_vertices_on = false, )
 my_coll_settings = CollisionSettings( collisions_on = true, floe_floe_max_overlap = 1.0, )
 
@@ -281,12 +285,14 @@ function writeFloes(tstep)
 end
 function runIceModel(sim)
     t0 = time()
-    # Update ocean velocities
-    compute!(uᶜᶜˢ)
-    compute!(vᶜᶜˢ)
     # Update sea ice forcing from ocean currents
-    iceSimulation.model.ocean.u .= Array( uᶜᶜˢ[0:Nx, 0:Ny, Nz] ) # indexing from 0 adds a halo-point [this needs more discussion, later]
-    iceSimulation.model.ocean.v .= Array( vᶜᶜˢ[0:Nx, 0:Ny, Nz] )
+    # [ uncoupled: the ice never sees the ocean currents; its ocean velocities stay at zero ]
+    if coupled
+        compute!(uᶜᶜˢ)
+        compute!(vᶜᶜˢ)
+        iceSimulation.model.ocean.u .= Array( uᶜᶜˢ[0:Nx, 0:Ny, Nz] ) # indexing from 0 adds a halo-point [this needs more discussion, later]
+        iceSimulation.model.ocean.v .= Array( vᶜᶜˢ[0:Nx, 0:Ny, Nz] )
+    end
     # Loop through the number of timesteps in the subcycle, running the model forward
     for _ in 1:subcyclenᵢ
         global tstepnᵢ
