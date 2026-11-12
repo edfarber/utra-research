@@ -20,14 +20,19 @@ CairoMakie.activate!()
 # Runs that differ only slightly (e.g. baseline vs. still_uniform) sit on top of each other in the
 # fingerprint plot, so each run is also plotted as its difference from the reference run that
 # started from the same P̄₀ (fingerprint_diff.png).
-const references = ["baseline", "still_blobs"]
+#
+# The baseline run (--baseline, default "baseline") is drawn in black in every plot, and every
+# plot shares the same axis limits and the same color per run, so the figures can be compared
+# side by side.
+const baseline   = args["baseline"]
+const references = [baseline, "still_blobs"]
 
-# Related runs plotted together, one fingerprint_<group>.png each. Names are matched within each
-# experiment folder of data_dir (e.g. "baseline" → "nonlinear_eos/baseline").
+# Related runs plotted together, one fingerprint_<group>.png each, always with the baseline added.
+# Names are matched within each experiment folder of data_dir (e.g. "baseline" → "nonlinear_eos/baseline").
 const groups = ["blobs"   => ["still_blobs", "moving_blobs"],
-                "uniform" => ["baseline", "still_uniform"],
-                "shading" => ["baseline", "shading_still", "shading_moving"],
-                "wind"    => ["baseline", "uncoupled_and_wind", "coupled_and_wind"]]
+                "uniform" => ["still_uniform"],
+                "shading" => ["shading_still", "shading_moving"],
+                "wind"    => ["uncoupled_and_wind", "coupled_and_wind"]]
 
 experiment(run) = dirname(run)
 in_experiment(exp, name) = isempty(exp) ? name : "$exp/$name"
@@ -100,39 +105,81 @@ const colors = Makie.wong_colors()
 color(i)     = colors[mod1(i, length(colors))]
 linestyle(i) = (:solid, :dash, :dot)[mod1(cld(i, length(colors)), 3)]
 
-function plot_fingerprints(runs, series, path)
+is_baseline(run) = basename(run) == baseline
+
+# Line style of each run, fixed across all figures so a run looks the same in every plot.
+# The baseline is a thick black line; the other runs take colors in order.
+function run_styles(runs)
+    others = sort(filter(!is_baseline, runs))
+    styles = Dict{String, Any}(run => (color = color(i), linestyle = linestyle(i), linewidth = 2)
+                               for (i, run) in enumerate(others))
+    for run in filter(is_baseline, runs)
+        styles[run] = (color = :black, linestyle = :solid, linewidth = 3)
+    end
+    return styles
+end
+
+# Baseline first, then the others in a fixed order, so legends read the same in every figure
+plot_order(runs) = [sort(filter(is_baseline, runs)); sort(filter(!is_baseline, runs))]
+
+const fields = (:P, :excess, :N, :patchiness, :KE)
+
+# Axis limits of each panel over all runs, shared by every fingerprint figure.
+# [ padded by 5% of the range, or multiplicatively for the log-scale P / P₀ panel ]
+function shared_limits(runs, series)
+    tmin = minimum(series[r].t[1] for r in runs)
+    tmax = maximum(series[r].t[end] for r in runs)
+    ylims = Dict{Symbol, Tuple{Float64, Float64}}()
+    for field in fields
+        lo = minimum(minimum(getproperty(series[r], field)) for r in runs)
+        hi = maximum(maximum(getproperty(series[r], field)) for r in runs)
+        if field == :P
+            pad = (hi / lo)^0.05
+            ylims[field] = (lo / pad, hi * pad)
+        else
+            pad = hi > lo ? 0.05 * (hi - lo) : max(abs(hi), 1) * 0.05
+            ylims[field] = (lo - pad, hi + pad)
+        end
+    end
+    return (; t = (tmin, tmax), ylims)
+end
+
+function plot_fingerprints(runs, series, path, styles, limits)
     fig = Figure(size = (1600, 1400), fontsize = 16)
 
     # [ log scale so exponential growth/decay is a straight line, but with plain-number ticks:
     #   P / P₀ spans less than a decade, where log ticks read as 10^-0.1, 10^-0.2, ... ]
+    # [ every panel takes one cell of the same size, so the time axes line up ]
     axes = (Axis(fig[1, 1]; title = "Growth: P / P₀", ylabel = "P / P₀", yscale = log10,
                  yticks = WilkinsonTicks(6; k_min = 4)),
             Axis(fig[1, 2]; title = "Growth above background: (P - P_bg) / (P₀ - P_bg)",
                  ylabel = "excess P / excess P₀"),
             Axis(fig[2, 1]; title = "Nutrient use: N / N₀", ylabel = "N / N₀"),
             Axis(fig[2, 2]; title = "Patchiness of P: Σσ / Σμ", ylabel = "coefficient of variation"),
-            Axis(fig[3, 1:2]; title = "Kinetic energy: ½ ρₒ ∫ (u² + v²) dV", ylabel = "KE (J)"))
-    fields = (:P, :excess, :N, :patchiness, :KE)
+            Axis(fig[3, 1]; title = "Kinetic energy: ½ ρₒ ∫ (u² + v²) dV", ylabel = "KE (J)"))
 
-    for ax in axes
+    for (ax, field) in zip(axes, fields)
         ax.xlabel = "t (days)"
+        limits!(ax, limits.t..., limits.ylims[field]...)
     end
-    for (i, run) in enumerate(runs), (ax, field) in zip(axes, fields)
-        lines!(ax, series[run].t, getproperty(series[run], field);
-               color = color(i), linestyle = linestyle(i), label = run)
+    for run in plot_order(runs), (ax, field) in zip(axes, fields)
+        lines!(ax, series[run].t, getproperty(series[run], field); styles[run]...,
+               label = is_baseline(run) ? "$run (baseline)" : run)
     end
-    Legend(fig[1:3, 3], axes[1]; framevisible = false)
+    Legend(fig[3, 2], axes[1]; framevisible = false, tellwidth = false, tellheight = false)
 
     save(path, fig)
     return fig
 end
 
-function plot_groups(runs, series)
+function plot_groups(runs, series, styles, limits)
     for exp in unique(experiment.(runs)), (group, names) in groups
-        members = filter(in(runs), in_experiment.(exp, names))
+        base = in_experiment(exp, baseline)
+        base in runs || @warn "baseline $base not found; fingerprint_$group plot for $(repr(exp)) is without it"
+        members = filter(in(runs), unique([base; in_experiment.(exp, names)]))
         length(members) < 2 && continue
         tag = isempty(exp) ? group : "$(replace(exp, "/" => "_"))_$group"
-        plot_fingerprints(members, series, string(output_dir, "fingerprint_$tag.png"))
+        plot_fingerprints(members, series, string(output_dir, "fingerprint_$tag.png"), styles, limits)
     end
 end
 
@@ -143,7 +190,7 @@ function reference_for(run, series)
     return isnothing(i) ? nothing : candidates[i]
 end
 
-function plot_differences(runs, series)
+function plot_differences(runs, series, styles, limits)
     fig = Figure(size = (2600, 600), fontsize = 16)
 
     axes = (Axis(fig[1, 1]; title = "P relative to reference", ylabel = "(P / P_ref) - 1 (%)"),
@@ -158,17 +205,17 @@ function plot_differences(runs, series)
 
     for ax in axes
         ax.xlabel = "t (days)"
-        hlines!(ax, 0; color = :black, linewidth = 1, label = "reference ($(join(references, " / ")))")
+        xlims!(ax, limits.t...)
+        hlines!(ax, 0; color = :black, linewidth = 3, label = "reference ($(join(references, " / ")))")
     end
-    for (i, run) in enumerate(runs)
+    for run in plot_order(runs)
         ref = reference_for(run, series)
         (isnothing(ref) || ref == run) && continue
         s, r = series[run], series[ref]
         n = min(length(s.t), length(r.t))
         s, r = map(x -> x isa AbstractVector ? x[1:n] : x, s), map(x -> x isa AbstractVector ? x[1:n] : x, r)
         for (ax, diff) in zip(axes, diffs)
-            lines!(ax, s.t, diff(s, r); color = color(i), linestyle = linestyle(i), linewidth = 2,
-                   label = "$run − $ref")
+            lines!(ax, s.t, diff(s, r); styles[run]..., label = "$run − $ref")
         end
     end
     Legend(fig[1, 5], axes[1]; framevisible = false)
@@ -184,6 +231,10 @@ scalars = Dict(run => results[run][2] for run in runs)
 
 print_fingerprints(runs, scalars)
 write_fingerprints(string(output_dir, "fingerprint.csv"), runs, scalars)
-plot_fingerprints(runs, series, string(output_dir, "fingerprint.png"))
-plot_groups(runs, series)
-plot_differences(runs, series)
+styles  = run_styles(runs)
+limits  = shared_limits(runs, series)
+
+any(is_baseline, runs) || @warn "no run named $(repr(baseline)) in $data_dir; pass the baseline run's name with --baseline"
+plot_fingerprints(runs, series, string(output_dir, "fingerprint.png"), styles, limits)
+plot_groups(runs, series, styles, limits)
+plot_differences(runs, series, styles, limits)

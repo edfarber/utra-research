@@ -55,6 +55,10 @@ function parse_commandline()
         "--blobs"
             help = "Start phytoplankton in blobs instead of a uniform layer"
             action = :store_true
+        "--baseline"
+            help = "compare_runs.jl: the run included in every comparison plot and used as the reference"
+            arg_type = String
+            default = "baseline"
     end
     return parse_args(s)
 end
