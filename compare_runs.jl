@@ -125,7 +125,7 @@ plot_order(runs) = [sort(filter(is_baseline, runs)); sort(filter(!is_baseline, r
 const fields = (:P, :excess, :N, :patchiness, :KE)
 
 # Axis limits of each panel over all runs, shared by every fingerprint figure.
-# [ padded by 5% of the range, or multiplicatively for the log-scale P / P₀ panel ]
+# [ padded by 5% of the range ]
 function shared_limits(runs, series)
     tmin = minimum(series[r].t[1] for r in runs)
     tmax = maximum(series[r].t[end] for r in runs)
@@ -133,13 +133,8 @@ function shared_limits(runs, series)
     for field in fields
         lo = minimum(minimum(getproperty(series[r], field)) for r in runs)
         hi = maximum(maximum(getproperty(series[r], field)) for r in runs)
-        if field == :P
-            pad = (hi / lo)^0.05
-            ylims[field] = (lo / pad, hi * pad)
-        else
-            pad = hi > lo ? 0.05 * (hi - lo) : max(abs(hi), 1) * 0.05
-            ylims[field] = (lo - pad, hi + pad)
-        end
+        pad = hi > lo ? 0.05 * (hi - lo) : max(abs(hi), 1) * 0.05
+        ylims[field] = (lo - pad, hi + pad)
     end
     return (; t = (tmin, tmax), ylims)
 end
@@ -147,11 +142,8 @@ end
 function plot_fingerprints(runs, series, path, styles, limits)
     fig = Figure(size = (1600, 1400), fontsize = 16)
 
-    # [ log scale so exponential growth/decay is a straight line, but with plain-number ticks:
-    #   P / P₀ spans less than a decade, where log ticks read as 10^-0.1, 10^-0.2, ... ]
     # [ every panel takes one cell of the same size, so the time axes line up ]
-    axes = (Axis(fig[1, 1]; title = "Growth: P / P₀", ylabel = "P / P₀", yscale = log10,
-                 yticks = WilkinsonTicks(6; k_min = 4)),
+    axes = (Axis(fig[1, 1]; title = "Growth: P / P₀", ylabel = "P / P₀"),
             Axis(fig[1, 2]; title = "Growth above background: (P - P_bg) / (P₀ - P_bg)",
                  ylabel = "excess P / excess P₀"),
             Axis(fig[2, 1]; title = "Nutrient use: N / N₀", ylabel = "N / N₀"),
