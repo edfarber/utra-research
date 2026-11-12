@@ -38,8 +38,6 @@ ocnGrid = RectilinearGrid(
 Qu = Field{Center, Center, Nothing}(ocnGrid) 
 Qv = Field{Center, Center, Nothing}(ocnGrid)
 
-# [ uncoupled: neither the ice nor the wind puts stress on the ocean, so Qu and Qv stay zero.
-#   coupled: start from the open-water wind stress until the first coupling step replaces it ]
 if coupled
     set!(Qu, τx)
     set!(Qv, τy)
@@ -124,14 +122,10 @@ else
     Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * exp(-((z - z_P) / w_P)^2)
 end
 
-# [ uₒ is a function, so it can't be reassigned; pick the initial u separately ]
 u_init = still ? 0 : uₒ
 
 set!(ocnModel; u=u_init, v=ϵᵘ, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
 
-# Setup output diagnostics
-# [ remove output left over from an earlier run in this directory, or the merge at the end
-#   would mix it into this run's output ]
 mkpath(data_dir)
 for f in readdir(data_dir)
     occursin(r"^(surface|profile|floes)_part\d+\.jld2$|^floes\.jld2$", f) && rm(joinpath(data_dir, f))
@@ -263,16 +257,10 @@ tstepnᵢ = 0 # current timestep number for sea ice
 const ice_seconds = Ref(0.0)  # wall time spent in the ice model, for the progress report
 const floe_write_seconds = Ref(0.0)  # part of ice_seconds spent writing floe output
 
-# Floe output, in the same layout Subzero's FloeOutputWriter used (<field>/<tstep>), but split
-# into floes_part1.jld2, floes_part2.jld2, ... one per sim day; merge_parts.jl joins them at the end.
-# [ only the fields the plotting scripts use, to keep each write small ]
 const floe_outputs = (:poly, :centroid, :u, :v, :height, :area)
 function writeFloes(tstep)
     t0 = time()
     part = floor(Int, tstep * Δtᵢ / 1day) + 1
-    # [ Subzero's writer saved the floes after adding the "ghost" copies of floes that cross the
-    #   periodic east/west boundary, so videos draw both sides of a wrapped floe. Do the same, on a
-    #   copy, so the model's own floe list is left exactly as Subzero expects it ]
     floes = deepcopy(iceSimulation.model.floes)
     Subzero.add_ghosts!(floes, iceSimulation.model.domain)
     jldopen(joinpath(data_dir, "floes_part$(part).jld2"), "a+") do file
@@ -285,8 +273,6 @@ function writeFloes(tstep)
 end
 function runIceModel(sim)
     t0 = time()
-    # Update sea ice forcing from ocean currents
-    # [ uncoupled: the ice never sees the ocean currents; its ocean velocities stay at zero ]
     if coupled
         compute!(uᶜᶜˢ)
         compute!(vᶜᶜˢ)

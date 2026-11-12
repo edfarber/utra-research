@@ -21,9 +21,11 @@ CairoMakie.activate!()
 # fingerprint plot, so each run is also plotted as its difference from the reference run that
 # started from the same P̄₀ (fingerprint_diff.png).
 #
-# The baseline run (--baseline, default "baseline") is drawn in black in every plot, and every
-# plot shares the same axis limits and the same color per run, so the figures can be compared
-# side by side.
+# The baseline run (--baseline, default "baseline") is drawn in black in every plot, and each run
+# keeps the same color in every plot. fingerprint.png shows all runs; each fingerprint_<group>.png
+# shows one set of experiments against the baseline, and fingerprint_diff_<group>.png the same set
+# as differences from its reference. All fingerprint figures share the same axis limits, and so do
+# all difference figures, so the same height means the same value in every figure.
 const baseline   = args["baseline"]
 const references = [baseline, "still_blobs"]
 
@@ -35,6 +37,23 @@ const reference_overrides = Dict("shading_still" => "still_uniform")
 # Runs drawn dashed and on top of the others, because they lie exactly under another run
 # (shading_moving and shading_still are the same with no shading, apart from KE).
 const dashed_runs = ["shading_moving"]
+
+# What each run changes relative to the baseline (currents on, ice shading on, ice and ocean
+# coupled, no wind, uniform P layer), shown in the legends. Runs not listed show their name only.
+const descriptions = Dict(
+    "still_uniform"      => "no currents",
+    "still_blobs"        => "P in blobs, no currents",
+    "moving_blobs"       => "P in blobs",
+    "shading_still"      => "no shading, no currents",
+    "shading_moving"     => "no shading",
+    "uncoupled_and_wind" => "uncoupled, 2.5 m/s wind",
+    "coupled_and_wind"   => "2.5 m/s wind")
+
+function run_label(run)
+    is_baseline(run) && return "$run (baseline)"
+    d = get(descriptions, basename(run), nothing)
+    return isnothing(d) ? run : "$run: $d"
+end
 
 # Related runs plotted together, one fingerprint_<group>.png each, always with the baseline added.
 # Names are matched within each experiment folder of data_dir (e.g. "baseline" → "nonlinear_eos/baseline").
@@ -80,7 +99,7 @@ function fingerprint(run)
 
     t = P.times ./ day
     series = (; t, P₀ = P̄[1], P = P̄ ./ P̄[1], excess = (P̄ .- P_bg) ./ (P̄[1] - P_bg),
-              N = N̄ ./ N̄[1], patchiness, KE)
+              N = N̄ ./ N̄[1], patchiness, KE = KE ./ 1e9)   # [ KE plotted in GJ ]
     scalars = (growth     = log(P̄[end] / P̄[1]) / (t[end] - t[1]),
                excess     = series.excess[end],
                drawdown   = 1 - N̄[end] / N̄[1],
@@ -164,23 +183,25 @@ function plot_fingerprints(runs, series, path, styles, limits)
                  ylabel = "excess P / excess P₀"),
             Axis(fig[2, 1]; title = "Nutrient use: N / N₀", ylabel = "N / N₀"),
             Axis(fig[2, 2]; title = "Patchiness of P: Σσ / Σμ", ylabel = "coefficient of variation"),
-            Axis(fig[3, 1]; title = "Kinetic energy: ½ ρₒ ∫ (u² + v²) dV", ylabel = "KE (J)"))
+            Axis(fig[3, 1]; title = "Kinetic energy: ½ ρₒ ∫ (u² + v²) dV", ylabel = "KE (GJ)"))
 
     for (ax, field) in zip(axes, fields)
         ax.xlabel = "t (days)"
         limits!(ax, limits.t..., limits.ylims[field]...)
     end
     for run in plot_order(runs), (ax, field) in zip(axes, fields)
-        lines!(ax, series[run].t, getproperty(series[run], field); styles[run]...,
-               label = is_baseline(run) ? "$run (baseline)" : run)
+        lines!(ax, series[run].t, getproperty(series[run], field); styles[run]..., label = run_label(run))
     end
-    Legend(fig[3, 2], axes[1]; framevisible = false, tellwidth = false, tellheight = false)
+    Legend(fig[3, 2], axes[1]; framevisible = false, tellwidth = false, tellheight = false,
+           labelsize = 20, patchsize = (40, 20))
 
     save(path, fig)
     return fig
 end
 
-function plot_groups(runs, series, styles, limits)
+# [ every group figure uses the axis limits of all runs (`limits`, `diff_limits`), so a line at
+#   the same height means the same value in every figure ]
+function plot_groups(runs, series, styles, limits, diff_limits)
     for exp in unique(experiment.(runs)), (group, names) in groups
         base = in_experiment(exp, baseline)
         base in runs || @warn "baseline $base not found; fingerprint_$group plot for $(repr(exp)) is without it"
@@ -188,6 +209,7 @@ function plot_groups(runs, series, styles, limits)
         length(members) < 2 && continue
         tag = isempty(exp) ? group : "$(replace(exp, "/" => "_"))_$group"
         plot_fingerprints(members, series, string(output_dir, "fingerprint_$tag.png"), styles, limits)
+        plot_differences(members, series, styles, string(output_dir, "fingerprint_diff_$tag.png"), diff_limits)
     end
 end
 
@@ -204,37 +226,70 @@ function reference_for(run, series)
     return isnothing(i) ? nothing : candidates[i]
 end
 
-function plot_differences(runs, series, styles, limits)
-    fig = Figure(size = (2600, 600), fontsize = 16)
+const diff_fields = (:P, :N, :patchiness, :KE)
+
+# `run` minus its reference over their common times, or nothing if `run` has no other reference.
+# P and N as % differences of the ratio; patchiness and KE as plain differences (the still
+# reference runs have no kinetic energy, so a ratio would blow up).
+function difference(run, series)
+    ref = reference_for(run, series)
+    (isnothing(ref) || ref == run) && return nothing
+    s, r = series[run], series[ref]
+    n = min(length(s.t), length(r.t))
+    return (; ref, t = s.t[1:n],
+              P = 100 .* (s.P[1:n] ./ r.P[1:n] .- 1),
+              N = 100 .* (s.N[1:n] ./ r.N[1:n] .- 1),
+              patchiness = s.patchiness[1:n] .- r.patchiness[1:n],
+              KE = s.KE[1:n] .- r.KE[1:n])
+end
+
+# Axis limits of the difference panels over all runs, shared by every difference figure.
+# [ always include zero, the reference line; padded by 5% of the range ]
+function difference_limits(runs, series)
+    ds = filter(!isnothing, [difference(r, series) for r in runs])
+    tmin = minimum(series[r].t[1] for r in runs)
+    tmax = maximum(series[r].t[end] for r in runs)
+    ylims = Dict{Symbol, Tuple{Float64, Float64}}()
+    for field in diff_fields
+        lo = minimum([0.0; [minimum(getproperty(d, field)) for d in ds]])
+        hi = maximum([0.0; [maximum(getproperty(d, field)) for d in ds]])
+        pad = hi > lo ? 0.05 * (hi - lo) : 1.0
+        ylims[field] = (lo - pad, hi + pad)
+    end
+    return (; t = (tmin, tmax), ylims)
+end
+
+# Each run minus its reference, one line per run. `runs` is all runs (fingerprint_diff.png) or one
+# set of experiments (fingerprint_diff_<group>.png).
+function plot_differences(runs, series, styles, path, limits)
+    fig = Figure(size = (1600, 1150), fontsize = 16)
 
     axes = (Axis(fig[1, 1]; title = "P relative to reference", ylabel = "(P / P_ref) - 1 (%)"),
             Axis(fig[1, 2]; title = "N relative to reference", ylabel = "(N / N_ref) - 1 (%)"),
-            Axis(fig[1, 3]; title = "Patchiness relative to reference", ylabel = "CV - CV_ref"),
-            # [ a difference, not a ratio: the still reference runs have no kinetic energy ]
-            Axis(fig[1, 4]; title = "Kinetic energy relative to reference", ylabel = "KE - KE_ref (J)"))
-    diffs = ((s, r) -> 100 .* (s.P ./ r.P .- 1),
-             (s, r) -> 100 .* (s.N ./ r.N .- 1),
-             (s, r) -> s.patchiness .- r.patchiness,
-             (s, r) -> s.KE .- r.KE)
+            Axis(fig[2, 1]; title = "Patchiness relative to reference", ylabel = "CV - CV_ref"),
+            Axis(fig[2, 2]; title = "Kinetic energy relative to reference", ylabel = "KE - KE_ref (GJ)"))
 
-    for ax in axes
+    for (ax, field) in zip(axes, diff_fields)
         ax.xlabel = "t (days)"
-        xlims!(ax, limits.t...)
-        hlines!(ax, 0; color = :black, linewidth = 3, label = "reference (each line: run − ref)")
+        limits!(ax, limits.t..., limits.ylims[field]...)
+        hlines!(ax, 0; color = :black, linewidth = 3, label = "reference (zero difference)")
     end
+    drawn = false
     for run in plot_order(runs)
-        ref = reference_for(run, series)
-        (isnothing(ref) || ref == run) && continue
-        s, r = series[run], series[ref]
-        n = min(length(s.t), length(r.t))
-        s, r = map(x -> x isa AbstractVector ? x[1:n] : x, s), map(x -> x isa AbstractVector ? x[1:n] : x, r)
-        for (ax, diff) in zip(axes, diffs)
-            lines!(ax, s.t, diff(s, r); styles[run]..., label = "$run − $ref")
+        d = difference(run, series)
+        isnothing(d) && continue
+        desc = get(descriptions, basename(run), nothing)
+        label = "$run − $(d.ref)" * (isnothing(desc) ? "" : "  ($desc)")
+        for (ax, field) in zip(axes, diff_fields)
+            lines!(ax, d.t, getproperty(d, field); styles[run]..., label)
         end
+        drawn = true
     end
-    Legend(fig[1, 5], axes[1]; framevisible = false)
+    drawn || return nothing   # [ nothing in this set has a reference other than itself ]
+    Legend(fig[3, 1:2], axes[1]; framevisible = false, orientation = :horizontal, nbanks = 2,
+           tellheight = true, labelsize = 18, patchsize = (40, 20))
 
-    save(string(output_dir, "fingerprint_diff.png"), fig)
+    save(path, fig)
     return fig
 end
 
@@ -246,9 +301,10 @@ scalars = Dict(run => results[run][2] for run in runs)
 print_fingerprints(runs, scalars)
 write_fingerprints(string(output_dir, "fingerprint.csv"), runs, scalars)
 styles  = run_styles(runs)
-limits  = shared_limits(runs, series)
+limits      = shared_limits(runs, series)
+diff_limits = difference_limits(runs, series)
 
 any(is_baseline, runs) || @warn "no run named $(repr(baseline)) in $data_dir; pass the baseline run's name with --baseline"
 plot_fingerprints(runs, series, string(output_dir, "fingerprint.png"), styles, limits)
-plot_groups(runs, series, styles, limits)
-plot_differences(runs, series, styles, limits)
+plot_groups(runs, series, styles, limits, diff_limits)
+plot_differences(runs, series, styles, string(output_dir, "fingerprint_diff.png"), diff_limits)
