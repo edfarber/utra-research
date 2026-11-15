@@ -115,6 +115,7 @@ uₒ(x::FT,y::FT,z::FT) = U * tanh( (y-Ly/2)/δ) + ϵᵘ(x,y,z) # U * tanh( (y-L
 Nᵢ(x::FT,y::FT,z::FT) = N_intercept - N_smooth * exp(z / N_scale)
 Sᵢ(x::FT,y::FT,z::FT) = S_intercept + S_smooth * exp(-z / S_scale)
 Tᵢ(x::FT,y::FT,z::FT) = T_intercept * (-z - T_smooth)^2 - T_scale
+v_vortex(x::FT,y::FT,z::FT) =  U * sinh( (x-Lx/2)/δ) + ϵᵘ(x,y,z)
 
 if use_blobs
     Pᵢ(x::FT, y::FT, z::FT) = P_bg + P_max * blobs(x, y) * exp(-((z - z_P) / w_P)^2)
@@ -124,7 +125,7 @@ end
 
 u_init = still ? 0 : uₒ
 
-set!(ocnModel; u=u_init, v=ϵᵘ, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
+set!(ocnModel; u=u_init, v=v_vortex, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
 
 mkpath(data_dir)
 for f in readdir(data_dir)
@@ -132,7 +133,7 @@ for f in readdir(data_dir)
 end
 u,v,w = ocnModel.velocities
 PAR = ocnModel.biogeochemistry.light_attenuation.field
-surfaceOutputs = (; u, v, PAR, ocnModel.tracers... )
+surfaceOutputs = (; u, v, w, PAR, ocnModel.tracers... )
 ocnSimulation.output_writers[:top] = JLD2Writer(  ocnModel, surfaceOutputs;
                                                         filename = string(data_dir, "surface"),
                                                         schedule = TimeInterval(outputΔt),

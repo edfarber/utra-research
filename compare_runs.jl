@@ -1,37 +1,9 @@
 include("constants.jl")
 CairoMakie.activate!()
 
-# Fingerprint of the phytoplankton/nutrient dynamics of every run in data_dir.
-# Each run is described on its own, with no reference run, by three attributes:
-#   growth     : mean net specific growth rate of domain-mean P, (ln P_end - ln P₀) / Δt
-#   drawdown   : fraction of domain-mean N used, (N₀ - N_end) / N₀
-#   patchiness : horizontal coefficient of variation of P, Σₖ σₖ / Σₖ μₖ over levels k, time mean
-#   KE         : kinetic energy of the ocean, ½ ρₒ ∫ (u² + v²) dV, time mean. The density and the
-#                volume are fixed, so this changes only with the velocities. w is not written to
-#                profile.jld2 and is left out; it is small next to u and v here.
-# The grid is uniform, so domain means stand in for domain totals.
-#
-# Runs started with different amounts of P (e.g. blobs vs. a full layer) are compared through
-# P normalized by its initial inventory:
-#   excess     : P above the uniform background P_bg, relative to its initial value,
-#                (P̄_end - P_bg) / (P̄₀ - P_bg). The background is ~40% of P̄₀ in the blob runs
-#                but ~7% in the layer runs, so P / P₀ alone mixes the two.
-#
-# Runs that differ only slightly (e.g. baseline vs. still_uniform) sit on top of each other in the
-# fingerprint plot, so each run is also plotted as its difference from the reference run that
-# started from the same P̄₀ (fingerprint_diff.png).
-#
-# The baseline run (--baseline, default "baseline") is drawn in black in every plot, and each run
-# keeps the same color in every plot. fingerprint.png shows all runs; each fingerprint_<group>.png
-# shows one set of experiments against the baseline, and fingerprint_diff_<group>.png the same set
-# as differences from its reference. All fingerprint figures share the same axis limits, and so do
-# all difference figures, so the same height means the same value in every figure.
 const baseline   = args["baseline"]
 const references = [baseline, "still_blobs"]
 
-# Runs whose closest reference differs from the default (the reference with the same P̄₀), so
-# that each difference isolates a single switch. shading_still differs from the baseline both in
-# shading and in currents; still_uniform differs from it only in shading.
 const reference_overrides = Dict("shading_still" => "still_uniform")
 
 # Runs drawn dashed and on top of the others, because they lie exactly under another run
@@ -84,7 +56,7 @@ function fingerprint(run)
     u, v = load_run(run, "u"; boundary_conditions = nothing), load_run(run, "v"; boundary_conditions = nothing)
     Nt = length(P.times)
 
-    P̄, N̄, patchiness, KE = zeros(Nt), zeros(Nt), zeros(Nt), zeros(Nt)
+    P̄, N̄, patchiness, KE, w_var = zeros(Nt), zeros(Nt), zeros(Nt), zeros(Nt), zeros(Nz)
     for n in 1:Nt
         p = snapshot(P, n)
         μ = vec(mean(p, dims = (1, 2)))
@@ -96,7 +68,10 @@ function fingerprint(run)
         #   the mean of each over its own points times the volume gives its integral ]
         KE[n]         = ρₒ / 2 * Lx * Ly * Lz * (mean(abs2, snapshot(u, n)) + mean(abs2, snapshot(v, n)))
     end
-
+    last_snapshot = w[P.times]
+    for z in 1:Δz:Nz
+        w_var[z] = var(snapshot(last_snapshot, z))
+    end
     t = P.times ./ day
     series = (; t, P₀ = P̄[1], P = P̄ ./ P̄[1], excess = (P̄ .- P_bg) ./ (P̄[1] - P_bg),
               N = N̄ ./ N̄[1], patchiness, KE = KE ./ 1e9)   # [ KE plotted in GJ ]
@@ -293,8 +268,18 @@ function plot_differences(runs, series, styles, path, limits)
     return fig
 end
 
-runs    = find_runs(data_dir)
-results = Dict(run => fingerprint(run) for run in runs)
+# [ reading every run's profile.jld2 is the slow part, so the time series are cached; with
+#   --from-cache only the plots are redrawn (copy the cache anywhere to replot without the data) ]
+const series_cache = string(output_dir, "fingerprint_series.jld2")
+if args["from-cache"]
+    isfile(series_cache) || error("$series_cache not found; run compare_runs.jl once without --from-cache")
+    results = JLD2.load(series_cache, "results")
+    runs    = sort(collect(keys(results)))
+else
+    runs    = find_runs(data_dir)
+    results = Dict(run => fingerprint(run) for run in runs)
+    jldsave(series_cache; results)
+end
 series  = Dict(run => results[run][1] for run in runs)
 scalars = Dict(run => results[run][2] for run in runs)
 

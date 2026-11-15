@@ -59,6 +59,9 @@ function parse_commandline()
             help = "compare_runs.jl: the run included in every comparison plot and used as the reference"
             arg_type = String
             default = "baseline"
+        "--from-cache"
+            help = "compare_runs.jl: replot from videos/fingerprint_series.jld2 instead of reading every run's data"
+            action = :store_true
     end
     return parse_args(s)
 end
@@ -150,3 +153,4 @@ const ρₐ = 1.2 # atmospheric density
 
 const still = args["still"]
 const use_blobs = args["blobs"]
+const R = 1.0
