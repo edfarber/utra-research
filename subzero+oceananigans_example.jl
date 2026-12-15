@@ -125,7 +125,9 @@ end
 
 u_init = still ? 0 : uₒ
 
-set!(ocnModel; u=u_init, v=v_vortex, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
+v_init = use_vortex ? v_vortex : ϵᵘ
+
+set!(ocnModel; u=u_init, v=v_init, N=Nᵢ, P=Pᵢ, Z=0.2, S=Sᵢ, T=Tᵢ)
 
 mkpath(data_dir)
 for f in readdir(data_dir)
@@ -174,7 +176,11 @@ my_floe_settings = FloeSettings(
     min_floe_area = 1e4,
     maximum_ξ = 1
 )
-my_coupling_settings = CouplingSettings( two_way_coupling_on = coupled, ) # This tells Subzero to calculate ice-ocean stresses [ not needed when uncoupled ]
+# [ two_way_coupling_on only makes Subzero compute the fields passed to the ocean (stress under the
+#   floes and each cell's ice fraction); it does not change the ice dynamics. It stays on even when
+#   uncoupled, because the ice fraction drives the ice shading. Whether the ocean feels the ice is
+#   set by `coupled` in the callbacks below. ]
+my_coupling_settings = CouplingSettings( two_way_coupling_on = true, )
 my_simp_settings = SimplificationSettings( smooth_vertices_on = false, )
 my_coll_settings = CollisionSettings( collisions_on = true, floe_floe_max_overlap = 1.0, )
 

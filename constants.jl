@@ -55,6 +55,9 @@ function parse_commandline()
         "--blobs"
             help = "Start phytoplankton in blobs instead of a uniform layer"
             action = :store_true
+        "--vortex"
+            help = "Start with the strong vortex in v, U sinh((x - Lx/2)/δ) (~1.85 m/s at the domain edges), instead of small noise"
+            action = :store_true
         "--baseline"
             help = "compare_runs.jl: the run included in every comparison plot and used as the reference"
             arg_type = String
@@ -153,4 +156,5 @@ const ρₐ = 1.2 # atmospheric density
 
 const still = args["still"]
 const use_blobs = args["blobs"]
+const use_vortex = args["vortex"]
 const R = 1.0

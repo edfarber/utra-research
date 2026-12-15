@@ -19,7 +19,8 @@ const descriptions = Dict(
     "shading_still"      => "no shading, no currents",
     "shading_moving"     => "no shading",
     "uncoupled_and_wind" => "uncoupled, 2.5 m/s wind",
-    "coupled_and_wind"   => "2.5 m/s wind")
+    "coupled_and_wind"   => "2.5 m/s wind",
+    "baseline_vortex"    => "strong initial vortex in v")
 
 function run_label(run)
     is_baseline(run) && return "$run (baseline)"
@@ -32,7 +33,8 @@ end
 const groups = ["blobs"   => ["still_blobs", "moving_blobs"],
                 "uniform" => ["still_uniform"],
                 "shading" => ["still_uniform", "shading_still", "shading_moving"],
-                "wind"    => ["uncoupled_and_wind", "coupled_and_wind"]]
+                "wind"    => ["uncoupled_and_wind", "coupled_and_wind"],
+                "vortex"  => ["baseline_vortex"]]
 
 experiment(run) = dirname(run)
 in_experiment(exp, name) = isempty(exp) ? name : "$exp/$name"
