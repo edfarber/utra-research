@@ -49,6 +49,25 @@ load_run(run, name; kw...) = FieldTimeSeries(joinpath(data_dir, run, "profile.jl
 
 snapshot(f, n) = Array{Float64}(interior(f[n]))
 
+# Horizontal variance of w at every w level (cell faces, top and bottom included) and output time:
+# returns the face depths and an (Nz + 1) × Nt matrix, or (nothing, nothing) for runs whose
+# profile.jld2 predates w being written.
+function w_variance(run, Nt)
+    file = joinpath(data_dir, run, "profile.jld2")
+    if !jldopen(f -> haskey(f, "timeseries/w"), file)
+        @warn "$run has no w in profile.jld2; left out of the w variance plots"
+        return nothing, nothing
+    end
+    w = load_run(run, "w"; boundary_conditions = nothing)
+    zw = collect(Float64, nodes(w)[3])
+    Nt = min(Nt, length(w.times))
+    w_var = zeros(length(zw), Nt)
+    for n in 1:Nt
+        w_var[:, n] .= vec(var(snapshot(w, n), dims = (1, 2)))
+    end
+    return zw, w_var
+end
+
 function fingerprint(run)
     P, N = load_run(run, "P"), load_run(run, "N")
     # [ the saved boundary conditions of u and v hold the surface stress, which can't be rebuilt
@@ -56,7 +75,7 @@ function fingerprint(run)
     u, v = load_run(run, "u"; boundary_conditions = nothing), load_run(run, "v"; boundary_conditions = nothing)
     Nt = length(P.times)
 
-    P̄, N̄, patchiness, KE, w_var = zeros(Nt), zeros(Nt), zeros(Nt), zeros(Nt), zeros(Nz)
+    P̄, N̄, patchiness, KE = zeros(Nt), zeros(Nt), zeros(Nt), zeros(Nt)
     for n in 1:Nt
         p = snapshot(P, n)
         μ = vec(mean(p, dims = (1, 2)))
@@ -68,13 +87,11 @@ function fingerprint(run)
         #   the mean of each over its own points times the volume gives its integral ]
         KE[n]         = ρₒ / 2 * Lx * Ly * Lz * (mean(abs2, snapshot(u, n)) + mean(abs2, snapshot(v, n)))
     end
-    last_snapshot = w[P.times]
-    for z in 1:Δz:Nz
-        w_var[z] = var(snapshot(last_snapshot, z))
-    end
+    zw, w_var = w_variance(run, Nt)
     t = P.times ./ day
     series = (; t, P₀ = P̄[1], P = P̄ ./ P̄[1], excess = (P̄ .- P_bg) ./ (P̄[1] - P_bg),
-              N = N̄ ./ N̄[1], patchiness, KE = KE ./ 1e9)   # [ KE plotted in GJ ]
+              N = N̄ ./ N̄[1], patchiness, KE = KE ./ 1e9,   # [ KE plotted in GJ ]
+              zw, w_var)
     scalars = (growth     = log(P̄[end] / P̄[1]) / (t[end] - t[1]),
                excess     = series.excess[end],
                drawdown   = 1 - N̄[end] / N̄[1],
@@ -176,7 +193,7 @@ end
 
 # [ every group figure uses the axis limits of all runs (`limits`, `diff_limits`), so a line at
 #   the same height means the same value in every figure ]
-function plot_groups(runs, series, styles, limits, diff_limits)
+function plot_groups(runs, series, styles, limits, diff_limits, w_limits)
     for exp in unique(experiment.(runs)), (group, names) in groups
         base = in_experiment(exp, baseline)
         base in runs || @warn "baseline $base not found; fingerprint_$group plot for $(repr(exp)) is without it"
@@ -185,6 +202,7 @@ function plot_groups(runs, series, styles, limits, diff_limits)
         tag = isempty(exp) ? group : "$(replace(exp, "/" => "_"))_$group"
         plot_fingerprints(members, series, string(output_dir, "fingerprint_$tag.png"), styles, limits)
         plot_differences(members, series, styles, string(output_dir, "fingerprint_diff_$tag.png"), diff_limits)
+        plot_w_variance(members, series, string(output_dir, "w_variance_$tag.png"), w_limits)
     end
 end
 
@@ -268,6 +286,45 @@ function plot_differences(runs, series, styles, path, limits)
     return fig
 end
 
+has_w(run, series) = hasproperty(series[run], :w_var) && !isnothing(series[run].w_var)
+
+# Color range of the w variance panels over all runs, shared by every w variance figure.
+function w_variance_limits(runs, series)
+    wruns = filter(r -> has_w(r, series), runs)
+    isempty(wruns) && return nothing
+    hi = maximum(maximum(series[r].w_var) for r in wruns)
+    return (; t = (minimum(series[r].t[1] for r in runs), maximum(series[r].t[end] for r in runs)),
+              z = (minimum(minimum(series[r].zw) for r in wruns), 0.0),
+              colorrange = (0.0, max(hi, eps())))
+end
+
+# Horizontal variance of w with depth over time, one heatmap per run in the same order as the
+# legends of the other figures. `runs` is all runs (w_variance.png) or one set of experiments
+# (w_variance_<group>.png); all figures share `limits`, so a color means the same in each.
+function plot_w_variance(runs, series, path, limits)
+    wruns = filter(r -> has_w(r, series), plot_order(runs))
+    (isempty(wruns) || isnothing(limits)) && return nothing
+    ncols = length(wruns) == 1 ? 1 : 2
+    nrows = cld(length(wruns), ncols)
+    fig = Figure(size = (800 * ncols + 150, 330 * nrows + 80), fontsize = 16)
+
+    local hm
+    for (i, run) in enumerate(wruns)
+        row, col = fldmod1(i, ncols)
+        s = series[run]
+        nt = size(s.w_var, 2)
+        ax = Axis(fig[row, col]; title = run_label(run), xlabel = "t (days)", ylabel = "z (m)")
+        hm = heatmap!(ax, s.t[1:nt], s.zw, permutedims(s.w_var);
+                      colormap = :viridis, colorrange = limits.colorrange)
+        limits!(ax, limits.t..., limits.z...)
+    end
+    Colorbar(fig[1:nrows, ncols + 1], hm; label = "horizontal variance of w (m² s⁻²)")
+    Label(fig[0, 1:ncols], "Vertical velocity variance: var_xy(w)"; fontsize = 22, font = :bold)
+
+    save(path, fig)
+    return fig
+end
+
 # [ reading every run's profile.jld2 is the slow part, so the time series are cached; with
 #   --from-cache only the plots are redrawn (copy the cache anywhere to replot without the data) ]
 const series_cache = string(output_dir, "fingerprint_series.jld2")
@@ -288,8 +345,11 @@ write_fingerprints(string(output_dir, "fingerprint.csv"), runs, scalars)
 styles  = run_styles(runs)
 limits      = shared_limits(runs, series)
 diff_limits = difference_limits(runs, series)
+w_limits    = w_variance_limits(runs, series)
+isnothing(w_limits) && @warn "no run has w variance (cache from before it was added? rerun without --from-cache)"
 
 any(is_baseline, runs) || @warn "no run named $(repr(baseline)) in $data_dir; pass the baseline run's name with --baseline"
 plot_fingerprints(runs, series, string(output_dir, "fingerprint.png"), styles, limits)
-plot_groups(runs, series, styles, limits, diff_limits)
+plot_groups(runs, series, styles, limits, diff_limits, w_limits)
 plot_differences(runs, series, styles, string(output_dir, "fingerprint_diff.png"), diff_limits)
+plot_w_variance(runs, series, string(output_dir, "w_variance.png"), w_limits)
