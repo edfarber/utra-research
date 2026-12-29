@@ -294,10 +294,14 @@ has_w(run, series) = hasproperty(series[run], :w_var) && !isnothing(series[run].
 function w_variance_limits(runs, series)
     wruns = filter(r -> has_w(r, series), runs)
     isempty(wruns) && return nothing
-    hi = maximum(maximum(series[r].w_var) for r in wruns)
+    # [ w spikes in the first hour as the model adjusts, so a linear scale hides everything after;
+    #   a log scale from the 1st percentile of nonzero values keeps the later structure visible ]
+    hi = max(maximum(maximum(series[r].w_var) for r in wruns), eps())
+    nonzero = filter(>(0), reduce(vcat, vec(series[r].w_var) for r in wruns))
+    lo = isempty(nonzero) ? hi * 1e-6 : clamp(quantile(nonzero, 0.01), hi * 1e-12, hi / 10)
     return (; t = (minimum(series[r].t[1] for r in runs), maximum(series[r].t[end] for r in runs)),
               z = (minimum(minimum(series[r].zw) for r in wruns), 0.0),
-              colorrange = (0.0, max(hi, eps())))
+              colorrange = (lo, hi))
 end
 
 # Horizontal variance of w with depth over time, one heatmap per run in the same order as the
@@ -316,8 +320,8 @@ function plot_w_variance(runs, series, path, limits)
         s = series[run]
         nt = size(s.w_var, 2)
         ax = Axis(fig[row, col]; title = run_label(run), xlabel = "t (days)", ylabel = "z (m)")
-        hm = heatmap!(ax, s.t[1:nt], s.zw, permutedims(s.w_var);
-                      colormap = :viridis, colorrange = limits.colorrange)
+        hm = heatmap!(ax, s.t[1:nt], s.zw, permutedims(max.(s.w_var, limits.colorrange[1]));
+                      colormap = :viridis, colorrange = limits.colorrange, colorscale = log10)
         limits!(ax, limits.t..., limits.z...)
     end
     Colorbar(fig[1:nrows, ncols + 1], hm; label = "horizontal variance of w (m² s⁻²)")
